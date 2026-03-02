@@ -30,12 +30,20 @@ class PlantUMLScanner:
         "AWSCommon.puml",
     ]
 
-    def __init__(self, stdlib_path: Path, library: LibraryName) -> None:
+    def __init__(
+        self,
+        stdlib_path: Path,
+        library: LibraryName,
+        final_patterns: list[str] | None = None,
+    ) -> None:
         """Initialize scanner.
 
         Args:
             stdlib_path: Path to plantuml-stdlib root directory
             library: Library name to scan
+            final_patterns: List of regex patterns for "final" classes that
+                cannot contain children. If empty or None, all classes are
+                considered potential containers (is_container=True).
 
         Raises:
             ValueError: If library is not supported
@@ -47,6 +55,7 @@ class PlantUMLScanner:
 
         self.stdlib_path = stdlib_path
         self.library = library
+        self.final_patterns = final_patterns or []
 
     def scan(self) -> ScanResult:
         """Scan the library and extract all object definitions.
@@ -153,8 +162,14 @@ class PlantUMLScanner:
             # Determine if this is a Participant variant
             is_participant = name.endswith("Participant")
 
-            # Determine if this is a container (naming convention)
-            is_container = name.endswith("Group")
+            # Determine if this is a container
+            # By default, all objects are potential containers (is_container=True)
+            # Only set to False if the object name matches a "final" pattern
+            is_container = True
+            for pattern in self.final_patterns:
+                if re.match(pattern, name):
+                    is_container = False
+                    break
 
             # Detect base type from expansion (heuristic)
             base_type = self._detect_base_type(content, name)

@@ -66,3 +66,6 @@ Thumbs.db
 # Project specific
 *.bak
 *.tmp
+account-data/
+config.json
+inventory_documentation/

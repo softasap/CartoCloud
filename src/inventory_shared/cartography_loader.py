@@ -1,0 +1,241 @@
+# inventory_shared/cartography_loader.py
+"""
+Cartography Neo4j data loader.
+
+Loads AWS resource data from Cartography's Neo4j database.
+"""
+
+import logging
+from typing import Dict, List, Optional
+
+from .models import EKSCluster, EC2Instance
+
+logger = logging.getLogger(__name__)
+
+# Try to import neo4j, but make it optional
+try:
+    from neo4j import GraphDatabase
+    NEO4J_AVAILABLE = True
+except ImportError:
+    NEO4J_AVAILABLE = False
+    logger.warning("neo4j package not available. Cartography integration will be disabled.")
+
+
+class Neo4jConnection:
+    """Neo4j connection wrapper with graceful failure handling."""
+
+    def __init__(self, uri: str = "bolt://localhost:7687"):
+        self.uri = uri
+        self.driver = None
+        self.connected = False
+
+    def connect(self) -> bool:
+        """Attempt to connect to Neo4j. Returns True if successful."""
+        if not NEO4J_AVAILABLE:
+            logger.warning("Cannot connect: neo4j package not installed")
+            return False
+
+        try:
+            self.driver = GraphDatabase.driver(self.uri)
+            # Test connection
+            self.driver.verify_connectivity()
+            self.connected = True
+            logger.info(f"Connected to Neo4j at {self.uri}")
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to connect to Neo4j at {self.uri}: {e}")
+            self.driver = None
+            self.connected = False
+            return False
+
+    def close(self):
+        """Close the Neo4j connection."""
+        if self.driver:
+            self.driver.close()
+            self.driver = None
+            self.connected = False
+
+    def run_query(self, query: str, params: Dict = None) -> List[Dict]:
+        """Run a Cypher query and return results as list of dicts."""
+        if not self.connected or not self.driver:
+            return []
+
+        try:
+            with self.driver.session() as session:
+                result = session.run(query, params or {})
+                return [record.data() for record in result]
+        except Exception as e:
+            logger.error(f"Neo4j query error: {e}")
+            return []
+
+
+def connect_to_neo4j(uri: str = "bolt://localhost:7687") -> Optional[Neo4jConnection]:
+    """Create and return a Neo4j connection.
+
+    Returns None if connection fails or neo4j package is unavailable.
+    """
+    if not NEO4J_AVAILABLE:
+        return None
+
+    conn = Neo4jConnection(uri)
+    if conn.connect():
+        return conn
+    return None
+
+
+def load_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, EKSCluster]:
+    """Load EKS clusters from Cartography Neo4j.
+
+    Args:
+        conn: Active Neo4j connection
+        account_id: AWS account ID to filter clusters
+
+    Returns:
+        Dict mapping cluster name to EKSCluster object
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    query = """
+    MATCH (c:EKSCluster)
+    WHERE c.arn CONTAINS $account_id
+    RETURN c.name as name, c.arn as arn, c.endpoint as endpoint,
+           c.version as version
+    """
+
+    results = conn.run_query(query, {"account_id": account_id})
+    clusters = {}
+
+    for record in results:
+        name = record.get('name')
+        if name:
+            # Query for VPCs, subnets, and security groups associated with this cluster
+            rel_query = """
+            MATCH (c:EKSCluster {name: $name})
+            OPTIONAL MATCH (c)-[r:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+            OPTIONAL MATCH (c)-[r2:ASSOCIATED_SUBNET]->(s:EC2Subnet)
+            OPTIONAL MATCH (c)-[r3:PROTECTS]->(sg:EC2SecurityGroup)
+            RETURN collect(DISTINCT v.vpc_id) as vpc_ids,
+                   collect(DISTINCT s.subnet_id) as subnet_ids,
+                   collect(DISTINCT sg.group_id) as sg_ids
+            """
+            rel_results = conn.run_query(rel_query, {"name": name})
+            rel_data = rel_results[0] if rel_results else {}
+
+            cluster = EKSCluster(
+                name=name,
+                arn=record.get('arn', ''),
+                endpoint=record.get('endpoint', ''),
+                version=record.get('version', ''),
+                vpc_ids=rel_data.get('vpc_id', []) or [],
+                subnet_ids=rel_data.get('subnet_id', []) or [],
+                security_group_ids=rel_data.get('sg_id', []) or []
+            )
+            clusters[name] = cluster
+
+    logger.info(f"Loaded {len(clusters)} EKS clusters from Neo4j")
+    return clusters
+
+
+def load_instances_with_roles(
+    conn: Neo4jConnection,
+    account_id: str,
+    instances: Dict[str, EC2Instance]
+) -> Dict[str, str]:
+    """Load IAM role associations for EC2 instances from Cartography.
+
+    Args:
+        conn: Active Neo4j connection
+        account_id: AWS account ID to filter
+        instances: Dict of existing EC2Instance objects to enrich
+
+    Returns:
+        Dict mapping instance_id to IAM role name
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    # Query for IAM instance profile relationships
+    query = """
+    MATCH (i:EC2Instance)-[:INSTANCE_PROFILE]->(ip:AWSInstanceProfile)-[:HAS_ROLE]->(r:AWSRole)
+    RETURN i.instance_id as instance_id, r.role_name as role_name
+    """
+
+    results = conn.run_query(query)
+    iam_roles = {}
+
+    for record in results:
+        instance_id = record.get('instance_id')
+        role_name = record.get('role_name')
+        if instance_id and role_name:
+            iam_roles[instance_id] = role_name
+            # Enrich the instance object if it exists
+            if instance_id in instances:
+                instances[instance_id].iam_role = role_name
+
+    logger.info(f"Loaded IAM roles for {len(iam_roles)} instances from Neo4j")
+    return iam_roles
+
+
+def get_instance_iam_roles(
+    conn: Neo4jConnection,
+    instance_ids: List[str]
+) -> Dict[str, str]:
+    """Get IAM roles for specific instances.
+
+    Args:
+        conn: Active Neo4j connection
+        instance_ids: List of instance IDs to query
+
+    Returns:
+        Dict mapping instance_id to IAM role name
+    """
+    if not conn or not conn.connected or not instance_ids:
+        return {}
+
+    query = """
+    MATCH (i:EC2Instance)-[:INSTANCE_PROFILE]->(ip:AWSInstanceProfile)-[:HAS_ROLE]->(r:AWSRole)
+    WHERE i.instance_id IN $instance_ids
+    RETURN i.instance_id as instance_id, r.role_name as role_name
+    """
+
+    results = conn.run_query(query, {"instance_ids": instance_ids})
+    return {r.get('instance_id'): r.get('role_name') for r in results if r.get('instance_id')}
+
+
+def load_entity_relationships(
+    conn: Neo4jConnection,
+    entity_id: str,
+    entity_type: str = "EC2Instance"
+) -> Dict:
+    """Load all relationships for a specific entity.
+
+    Args:
+        conn: Active Neo4j connection
+        entity_id: ID of the entity (instance_id, cluster_name, etc.)
+        entity_type: Type of entity for label matching
+
+    Returns:
+        Dict of relationship types to connected entities
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    # Generic query to find all relationships
+    query = f"""
+    MATCH (n:{entity_type} {{{'_id': $entity_id}}})-[r]-(m)
+    RETURN type(r) as rel_type, labels(m) as node_labels, m as node
+    LIMIT 100
+    """
+
+    results = conn.run_query(query, {"entity_id": entity_id})
+
+    relationships = {}
+    for record in results:
+        rel_type = record.get('rel_type')
+        if rel_type:
+            if rel_type not in relationships:
+                relationships[rel_type] = []
+            relationships[rel_type].append(record.get('node'))
+
+    return relationships

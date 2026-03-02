@@ -367,7 +367,13 @@ from {base_import} import {self._get_base_class_name(obj.library)}
             return '''    def render(self, indent: int = 0) -> str:
         """Render as PlantUML ''' + obj.name + ''' macro."""
         prefix = "  " * indent
-        header = f'{prefix}''' + mangled_name + '''({self.alias}, "{self.label}")'
+        params = [self.alias, f'"{self.label}"']
+        # Add optional parameters if they have values
+        for i in range(''' + str(obj.optional_params) + '''):
+            opt_val = getattr(self, f"opt{i}", None)
+            if opt_val is not None:
+                params.append(f'"{opt_val}"')
+        header = f'{prefix}''' + mangled_name + '''({', '.join(params)})'
         if not self.children:
             # Empty container: opening brace, then closing brace on separate line
             return f"{header} {{\\n{prefix}}}"

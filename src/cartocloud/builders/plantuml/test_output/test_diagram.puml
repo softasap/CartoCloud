@@ -7,7 +7,8 @@
 title EC2 Instances in VPC
 
 VPCGroup(vpc_test, "Test VPC") {
-EC2(i_test, "Test EC2", "t3.micro")
+  EC2(i_test, "Test EC2", "t3.micro") {
+  }
 }
 
 @enduml

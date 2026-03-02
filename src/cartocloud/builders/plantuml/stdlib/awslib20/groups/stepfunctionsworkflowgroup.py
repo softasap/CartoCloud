@@ -16,7 +16,13 @@ class StepFunctionsWorkflowGroup(AWSLib20Object):
     def render(self, indent: int = 0) -> str:
         """Render as PlantUML StepFunctionsWorkflowGroup macro."""
         prefix = "  " * indent
-        header = f'{prefix}StepFunctionsWorkflowGroup({self.alias}, "{self.label}")'
+        params = [self.alias, f'"{self.label}"']
+        # Add optional parameters if they have values
+        for i in range(0):
+            opt_val = getattr(self, f"opt{i}", None)
+            if opt_val is not None:
+                params.append(f'"{opt_val}"')
+        header = f'{prefix}StepFunctionsWorkflowGroup({', '.join(params)})'
         if not self.children:
             # Empty container: opening brace, then closing brace on separate line
             return f"{header} {{\n{prefix}}}"

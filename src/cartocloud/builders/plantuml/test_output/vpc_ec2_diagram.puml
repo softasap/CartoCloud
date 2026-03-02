@@ -8,9 +8,12 @@
 title EC2 Instances in VPC
 
 VPCGroup(vpc_a465f3ce, "VPC: None (172.31.0.0/16)") {
-EC2(i_0829528f80fd135f2, "t-daemon-lcad", "i3.large")
-EC2(i_05c189436d53d44fc, "Outline", "t2.small")
-EC2(i_09a0c8a5c844c6acf, "x-daemon-vtsla", "i3.large")
+  EC2(i_0829528f80fd135f2, "t-daemon-lcad", "i3.large") {
+  }
+  EC2(i_05c189436d53d44fc, "Outline", "t2.small") {
+  }
+  EC2(i_09a0c8a5c844c6acf, "x-daemon-vtsla", "i3.large") {
+  }
   SecurityGroupGroup(sg_0c9721399ebc8d965, "SecurityGroup: t-daemon-sg") {
   }
   SecurityGroupGroup(sg_7a9d5709, "SecurityGroup: default") {

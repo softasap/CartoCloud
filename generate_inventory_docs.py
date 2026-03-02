@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""
+generate_inventory_docs.py
+
+AWS Inventory Documentation Generator
+
+Generates PlantUML and Mermaid diagrams with companion markdown documentation
+from CloudMapper and Cartography data. Focuses on EC2 instances, ECS/EKS clusters
+within their VPC, subnet, and security group network context.
+"""
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from inventory_shared.loader import load_account_data
+from inventory_shared.diagram_generators import (
+    generate_instance_plantuml, generate_instance_mermaid,
+    generate_ecs_plantuml, generate_ecs_mermaid,
+    generate_eks_plantuml, generate_eks_mermaid
+)
+from inventory_shared.markdown_writer import (
+    write_instance_documentation, write_ecs_documentation,
+    write_eks_documentation
+)
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(levelname)s: %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+
+def parse_args():
+    """Parse command line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Generate AWS inventory documentation with diagrams",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Generate all diagrams for demo account
+  python generate_inventory_docs.py --account demo
+
+  # Generate only EC2 instance diagrams
+  python generate_inventory_docs.py --account demo --type instances
+
+  # Generate ECS diagrams without Neo4j
+  python generate_inventory_docs.py --account demo --type ecs --no-neo4j
+
+  # Generate EKS diagrams with custom Neo4j URI
+  python generate_inventory_docs.py --account demo --type eks --neo4j-uri bolt://localhost:7687
+
+  # Generate only PlantUML diagrams
+  python generate_inventory_docs.py --account demo --format plantuml
+        """
+    )
+
+    parser.add_argument(
+        '--account',
+        required=True,
+        help='Account name in account-data/ directory'
+    )
+
+    parser.add_argument(
+        '--account-dir',
+        default='account-data',
+        help='Base directory for account data (default: account-data)'
+    )
+
+    parser.add_argument(
+        '--type',
+        choices=['instances', 'ecs', 'eks', 'all'],
+        default='all',
+        help='Resource type to generate diagrams for (default: all)'
+    )
+
+    parser.add_argument(
+        '--region',
+        default='all',
+        help='AWS region to process (default: all). Use "all" to process all regions with data.'
+    )
+
+    parser.add_argument(
+        '--output-dir',
+        default='inventory_documentation',
+        help='Output directory for generated documentation (default: inventory_documentation)'
+    )
+
+    parser.add_argument(
+        '--neo4j-uri',
+        default='bolt://localhost:7687',
+        help='Neo4j connection URI (default: bolt://localhost:7687)'
+    )
+
+    parser.add_argument(
+        '--no-neo4j',
+        action='store_true',
+        help='Skip Neo4j connection, use CloudMapper data only'
+    )
+
+    parser.add_argument(
+        '--format',
+        choices=['plantuml', 'mermaid', 'both'],
+        default='both',
+        help='Diagram format to generate (default: both)'
+    )
+
+    return parser.parse_args()
+
+
+def get_available_regions(account_dir: Path) -> list:
+    """Discover all available regions in the account data directory.
+
+    Returns sorted list of region subdirectories (excluding non-region files).
+    """
+    if not account_dir.exists():
+        return []
+
+    regions = []
+    for item in account_dir.iterdir():
+        if item.is_dir() and item.name not in ('.git', '.github'):
+            # Exclude known non-region files/directories
+            if item.name not in ('describe-regions.json', 'public_nodes.json'):
+                regions.append(item.name)
+
+    return sorted(regions)
+
+
+def main():
+    """Main entry point."""
+    args = parse_args()
+
+    # Set up paths
+    account_dir = Path(args.account_dir) / args.account
+
+    if not account_dir.exists():
+        logger.error(f"Account data directory not found: {account_dir}")
+        sys.exit(1)
+
+    # Determine which regions to process
+    if args.region == 'all':
+        regions = get_available_regions(account_dir)
+        if not regions:
+            logger.error(f"No regions found in {account_dir}")
+            sys.exit(1)
+        logger.info(f"Processing {len(regions)} regions: {', '.join(regions)}")
+    else:
+        regions = [args.region]
+        logger.info(f"Processing single region: {args.region}")
+
+    # Process each region
+    for region in regions:
+        logger.info(f"--- Processing region: {region} ---")
+
+        region_output_dir = Path(args.output_dir) / args.account / region
+        region_output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Load account data for this region
+        logger.info(f"Loading data for account: {args.account}, region: {region}")
+        account_data = load_account_data(
+            account_name=args.account,
+            account_dir=account_dir,
+            use_neo4j=not args.no_neo4j,
+            neo4j_uri=args.neo4j_uri,
+            region=region
+        )
+
+        # Check if any resources exist in this region
+        has_resources = (
+            bool(account_data.instances) or
+            bool(account_data.ecs_clusters) or
+            bool(account_data.eks_clusters)
+        )
+
+        if not has_resources:
+            logger.info(f"No resources found in region {region}, skipping")
+            # Remove empty region directory
+            if region_output_dir.exists():
+                region_output_dir.rmdir()
+            continue
+
+        # Track neo4j connection status
+        neo4j_connected = bool(account_data.eks_clusters) or any(
+            i.iam_role for i in account_data.instances.values()
+        )
+
+        # Track which resource types have content for cleanup
+        created_dirs = set()
+
+        # Generate documentation based on type
+        resource_type = args.type
+
+        if resource_type in ('instances', 'all'):
+            if account_data.instances:
+                logger.info("Generating EC2 instance documentation...")
+                instances_dir = region_output_dir / 'instances'
+                instances_dir.mkdir(exist_ok=True)
+                if _generate_instance_docs(
+                    account_data, instances_dir, args.format, neo4j_connected
+                ):
+                    created_dirs.add('instances')
+                else:
+                    # Remove empty instances directory
+                    instances_dir.rmdir()
+            else:
+                logger.info("No EC2 instances found in this region")
+
+        if resource_type in ('ecs', 'all'):
+            if account_data.ecs_clusters:
+                logger.info("Generating ECS cluster documentation...")
+                ecs_dir = region_output_dir / 'ecs'
+                ecs_dir.mkdir(exist_ok=True)
+                if _generate_ecs_docs(
+                    account_data, ecs_dir, args.format, neo4j_connected
+                ):
+                    created_dirs.add('ecs')
+                else:
+                    # Remove empty ecs directory
+                    ecs_dir.rmdir()
+            else:
+                logger.info("No ECS clusters found in this region")
+
+        if resource_type in ('eks', 'all'):
+            if account_data.eks_clusters:
+                logger.info("Generating EKS cluster documentation...")
+                eks_dir = region_output_dir / 'eks'
+                eks_dir.mkdir(exist_ok=True)
+                if _generate_eks_docs(
+                    account_data, eks_dir, args.format, neo4j_connected
+                ):
+                    created_dirs.add('eks')
+                else:
+                    # Remove empty eks directory
+                    eks_dir.rmdir()
+            else:
+                logger.info("No EKS clusters found in this region")
+
+        # Clean up empty resource type directories
+        for dir_name in ['instances', 'ecs', 'eks']:
+            dir_path = region_output_dir / dir_name
+            if dir_path.exists() and dir_name not in created_dirs:
+                dir_path.rmdir()
+
+        # Remove region directory if it became empty
+        if region_output_dir.exists() and not any(region_output_dir.iterdir()):
+            region_output_dir.rmdir()
+
+        logger.info(f"Region {region} complete")
+
+    logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
+
+
+def _generate_instance_docs(account_data, output_dir, format_type, neo4j_connected):
+    """Generate instance diagrams and documentation.
+
+    Returns True if any files were created, False otherwise.
+    """
+    from inventory_shared.diagram_generators import group_instances_by_vpc
+
+    # Group instances by VPC
+    vpc_groups = group_instances_by_vpc(account_data)
+
+    files_created = 0
+    for vpc_id, instances in vpc_groups.items():
+        if not instances:
+            continue
+
+        vpc = account_data.vpcs.get(vpc_id)
+        base_name = f"instances_{vpc_id}" if vpc_id else "instances_default"
+
+        # Generate diagrams
+        if format_type in ('plantuml', 'both'):
+            plantuml = generate_instance_plantuml(account_data, vpc_id)
+            (output_dir / f"{base_name}.puml").write_text(plantuml)
+            files_created += 1
+
+        if format_type in ('mermaid', 'both'):
+            mermaid = generate_instance_mermaid(account_data, vpc_id)
+            (output_dir / f"{base_name}.mmd").write_text(mermaid)
+            files_created += 1
+
+        # Generate markdown documentation
+        markdown = write_instance_documentation(
+            account_data, vpc_id, format_type, neo4j_connected
+        )
+        (output_dir / f"{base_name}.md").write_text(markdown)
+        files_created += 1
+
+    logger.info(f"Generated documentation for {len(vpc_groups)} VPCs")
+    return files_created > 0
+
+
+def _generate_ecs_docs(account_data, output_dir, format_type, neo4j_connected):
+    """Generate ECS diagrams and documentation.
+
+    Returns True if any files were created, False otherwise.
+    """
+    files_created = 0
+    for cluster_name, cluster in account_data.ecs_clusters.items():
+        base_name = f"ecs_{cluster_name}"
+
+        # Generate diagrams
+        if format_type in ('plantuml', 'both'):
+            plantuml = generate_ecs_plantuml(account_data, cluster_name)
+            (output_dir / f"{base_name}.puml").write_text(plantuml)
+            files_created += 1
+
+        if format_type in ('mermaid', 'both'):
+            mermaid = generate_ecs_mermaid(account_data, cluster_name)
+            (output_dir / f"{base_name}.mmd").write_text(mermaid)
+            files_created += 1
+
+        # Generate markdown documentation
+        markdown = write_ecs_documentation(
+            account_data, cluster_name, format_type, neo4j_connected
+        )
+        (output_dir / f"{base_name}.md").write_text(markdown)
+        files_created += 1
+
+    logger.info(f"Generated documentation for {len(account_data.ecs_clusters)} ECS clusters")
+    return files_created > 0
+
+
+def _generate_eks_docs(account_data, output_dir, format_type, neo4j_connected):
+    """Generate EKS diagrams and documentation.
+
+    Returns True if any files were created, False otherwise.
+    """
+    files_created = 0
+    for cluster_name, cluster in account_data.eks_clusters.items():
+        base_name = f"eks_{cluster_name}"
+
+        # Generate diagrams
+        if format_type in ('plantuml', 'both'):
+            plantuml = generate_eks_plantuml(account_data, cluster_name)
+            (output_dir / f"{base_name}.puml").write_text(plantuml)
+            files_created += 1
+
+        if format_type in ('mermaid', 'both'):
+            mermaid = generate_eks_mermaid(account_data, cluster_name)
+            (output_dir / f"{base_name}.mmd").write_text(mermaid)
+            files_created += 1
+
+        # Generate markdown documentation
+        markdown = write_eks_documentation(
+            account_data, cluster_name, format_type, neo4j_connected
+        )
+        (output_dir / f"{base_name}.md").write_text(markdown)
+        files_created += 1
+
+    logger.info(f"Generated documentation for {len(account_data.eks_clusters)} EKS clusters")
+    return files_created > 0
+
+
+if __name__ == '__main__':
+    main()
