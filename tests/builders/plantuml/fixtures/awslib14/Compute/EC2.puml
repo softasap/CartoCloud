@@ -1,0 +1,1 @@
+!define EC2(e_alias, e_label, e_techn) AWSEntity(e_alias, e_label, e_techn, #ED7100, EC2, EC2)

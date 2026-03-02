@@ -1,0 +1,2 @@
+!define VPCGroup(e_alias, e_label, e_techn) AWSGroup(e_alias, e_label, e_techn, #ED7100, VPC, VPC)
+!define VPCGroup(e_alias, e_label, e_techn, e_descr) AWSGroup(e_alias, e_label, e_techn, e_descr, #ED7100, VPC, VPC)

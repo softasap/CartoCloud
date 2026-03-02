@@ -1,0 +1,1 @@
+!define Person(p_alias, p_label) Person(p_alias, p_label, $sprite="person")

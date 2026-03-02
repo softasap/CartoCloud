@@ -1,0 +1,2 @@
+!define SecurityGroupGroup(e_alias, e_label) AWSGroup(e_alias, e_label, e_label, #ED7100, SecurityGroup, SecurityGroup)
+!define SecurityGroupGroup(e_alias, e_label, e_descr) AWSGroup(e_alias, e_label, e_label, e_descr, #ED7100, SecurityGroup, SecurityGroup)
