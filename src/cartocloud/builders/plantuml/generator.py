@@ -119,28 +119,70 @@ class PythonClassGenerator:
             Python code as string
         """
         mangled_name = self._mangle_identifier(obj.name)
-        optional_count = obj.optional_params
         base_class = self._get_base_class_name(obj.library)
 
-        params = ["alias: str", "label: str"]
-        if optional_count > 0:
-            # Add optional parameters
-            for i in range(optional_count):
-                params.append(f"opt{i}: str | None = None")
+        # Parameters: alias, label are always required (inherited from base)
+        # Positions 2 to (min_params-1) are additional required params
+        # Positions min_params to (max_params-1) are optional params
 
-        params_str = "\n    ".join(params)
+        # IMPORTANT: In dataclasses, fields without defaults must come BEFORE fields with defaults.
+        # Since base class has fields with defaults (children, include_path, is_container),
+        # ALL new fields must have defaults.
+        params = []
+        param_names = []
 
-        # Add is_container for Group classes
-        is_container_field = ""
+        # Add additional required parameters (alias=0, label=1, so start at 2)
+        # Since parent has default fields, these must also have defaults
+        for i in range(2, obj.min_params):
+            param_name = self._get_param_name(i)
+            params.append(f"{param_name}: str = ''")
+            param_names.append(param_name)
+
+        # Add optional parameters
+        for i in range(obj.min_params, obj.max_params):
+            param_name = self._get_param_name(i)
+            params.append(f"{param_name}: str | None = None")
+            param_names.append(param_name)
+
+        # Build the fields section
+        fields = []
+        if params:
+            fields.extend(params)
         if obj.is_container:
-            is_container_field = "\n    is_container: bool = True"
+            fields.append("is_container: bool = True")
+
+        fields.append(f'include_path: str = "{obj.library}/{obj.include_path}"')
+
+        fields_str = "\n    ".join(fields)
 
         return f'''@dataclass
 class {mangled_name}({base_class}):
     """{obj.name} - {obj.include_path}"""
 
-    {params_str}{is_container_field}
+    {fields_str}
 '''
+
+    def _get_param_name(self, index: int) -> str:
+        """Get parameter name by index.
+
+        Args:
+            index: Parameter index (0=alias, 1=label, 2=techn, 3=descr, etc.)
+
+        Returns:
+            Parameter name
+        """
+        # Common PlantUML stdlib parameter names
+        param_names = {
+            0: "alias",
+            1: "label",
+            2: "techn",  # technology/type (3rd param in many AWS macros)
+            3: "descr",  # description (4th param, optional in many)
+            4: "opt0",   # 5th param and beyond are generic optional
+            5: "opt1",
+            6: "opt2",
+            7: "opt3",
+        }
+        return param_names.get(index, f"opt{index}")
 
     def _get_base_class_name(self, library: LibraryName) -> str:
         """Get base class name for library.
@@ -361,39 +403,49 @@ from {base_import} import {self._get_base_class_name(obj.library)}
         """
         mangled_name = self._mangle_identifier(obj.name)
 
+        # Build parameter list for rendering
+        # PlantUML requires all parameter positions to be filled
+        # Optional params that are None become empty strings ""
+        param_names = []
+        for i in range(obj.max_params):
+            param_names.append(self._get_param_name(i))
+
+        # For each param, generate code to get its value (or "" for None)
+        param_render_code = []
+        for i, pname in enumerate(param_names):
+            if i == 0:  # alias - no quotes
+                param_render_code.append("params = [self.alias]")
+            elif i == 1:  # label - with quotes
+                # Generate: params.append(f'"{self.label}"')
+                param_render_code.append('params.append(f\'"{self.label}"\')')
+            else:  # other params - with quotes, empty string for None
+                # Generate: params.append(f'"value"') or params.append(f'""') if empty
+                param_render_code.append('value = str(getattr(self, "' + pname + '", "") or "")\n'
+                                        '        params.append(f\'"{value}"\' if value else \'""\')')
+
+        # Join with newlines, each line indented at 8 spaces (2 levels of 4)
+        param_lines = "\n        ".join(param_render_code)
+
         if obj.is_container:
             # For containers, generate nested structure with proper indentation
             # IMPORTANT: Closing brace must be on a separate line for PlantUML
-            return '''    def render(self, indent: int = 0) -> str:
-        """Render as PlantUML ''' + obj.name + ''' macro."""
-        prefix = "  " * indent
-        params = [self.alias, f'"{self.label}"']
-        # Add optional parameters if they have values
-        for i in range(''' + str(obj.optional_params) + '''):
-            opt_val = getattr(self, f"opt{i}", None)
-            if opt_val is not None:
-                params.append(f'"{opt_val}"')
-        header = f'{prefix}''' + mangled_name + '''({', '.join(params)})'
-        if not self.children:
-            # Empty container: opening brace, then closing brace on separate line
-            return f"{header} {{\\n{prefix}}}"
-        lines = [f"{header} {{"]
-        for child in self.children:
-            lines.append(child.render(indent + 1))
-        # Closing brace on its own line
-        lines.append(f"{prefix}}}")
-        return "\\n".join(lines)
-'''
+            return ('    def render(self, indent: int = 0) -> str:\n'
+                    '        """Render as PlantUML ' + obj.name + ' macro."""\n'
+                    '        prefix = "  " * indent\n'
+                    '        ' + param_lines + '\n'
+                    '        header = f\'{prefix}' + mangled_name + '(\' + \', \'.join(params) + \')\'\n'
+                    '        if not self.children:\n'
+                    '            # Empty container: opening brace, then closing brace on separate line\n'
+                    '            return f\'{header} {{\\n{prefix}}}\'\n'
+                    '        lines = [f\'{header} {{\']\n'
+                    '        for child in self.children:\n'
+                    '            lines.append(child.render(indent + 1))\n'
+                    '        # Closing brace on its own line\n'
+                    '        lines.append(f\'{prefix}}}\')\n'
+                    '        return "\\n".join(lines)\n')
         else:
             # For atomic objects, render as simple macro call
-            return '''
-    def render(self, indent: int = 0) -> str:
-        """Render as PlantUML ''' + obj.name + ''' macro."""
-        params = [self.alias, f'"{self.label}"']
-        # Add optional parameters if they have values
-        for i in range(''' + str(obj.optional_params) + '''):
-            opt_val = getattr(self, f"opt{i}", None)
-            if opt_val is not None:
-                params.append(f'"{opt_val}"')
-        return f"''' + mangled_name + '''({', '.join(params)})"
-'''
+            return ('    def render(self, indent: int = 0) -> str:\n'
+                    '        """Render as PlantUML ' + obj.name + ' macro."""\n'
+                    '        ' + param_lines + '\n'
+                    '        return f\'' + mangled_name + '(\' + \', \'.join(params) + \')\'\n')

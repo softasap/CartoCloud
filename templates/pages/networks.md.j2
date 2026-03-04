@@ -1,0 +1,83 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("Network Documentation", account_name) }}
+
+{% if aws_vpcs -%}
+This document provides an overview of all Virtual Private Clouds (VPCs) containing custom-created resources and their relationships.
+
+---
+
+## Summary
+
+| VPC ID | Name | CIDR Block | Subnets | Instances | Security Groups |
+|--------|------|-----------|---------|-----------|-----------------|
+{% for vpc in aws_vpcs -%}
+| {{ vpc.vpc_id }} | {{ vpc.name | default(vpc.vpc_id) }} | {{ vpc.cidr_block }} | {{ vpc.subnets | length }} | {{ vpc.instances | length }} | {{ vpc.security_groups | length }} |
+{% endfor %}
+
+---
+
+{% for vpc in aws_vpcs -%}
+## VPC: {{ vpc.name | default(vpc.vpc_id) }}
+
+**VPC ID**: `{{ vpc.vpc_id }}`
+**CIDR Block**: `{{ vpc.cidr_block }}`
+**State**: {{ vpc.state }}
+
+### Network Resources
+
+This VPC contains the following resources:
+
+- **Subnets**: {{ vpc.subnets | length }}
+- **Instances**: {{ vpc.instances | length }}
+- **Security Groups**: {{ vpc.security_groups | length }}
+
+{% if vpc.subnets -%}
+#### Subnets
+
+| Subnet ID | Name | CIDR | Availability Zone |
+|-----------|------|------|-------------------|
+{% for subnet in vpc.subnets -%}
+| {{ subnet.subnet_id }} | {{ subnet.name | default(subnet.subnet_id) }} | {{ subnet.cidr_block }} | {{ subnet.availability_zone }} |
+{% endfor %}
+{% endif -%}
+
+{% if vpc.security_groups -%}
+#### Security Groups
+
+| Group ID | Name | Description |
+|----------|------|-------------|
+{% for sg in vpc.security_groups -%}
+| {{ sg.group_id }} | {{ sg.group_name }} | {{ sg.description }} |
+{% endfor %}
+{% endif -%}
+
+{% if vpc.instances -%}
+#### EC2 Instances
+
+| Instance ID | Type | State | Private IP | Public IP |
+|-------------|------|-------|------------|-----------|
+{% for instance in vpc.instances -%}
+| {{ instance.instance_id }} | {{ instance.instance_type }} | {{ instance.state }} | {{ instance.private_ip | default("N/A") }} | {{ instance.public_ip | default("N/A") }} |
+{% endfor %}
+{% endif -%}
+
+---
+
+## Diagram
+
+Network diagram for this VPC:
+
+- **PlantUML**: [networks/{{ vpc.vpc_id }}/diagram.puml](networks/{{ vpc.vpc_id }}/diagram.puml)
+- **Mermaid**: [networks/{{ vpc.vpc_id }}/diagram.mmd](networks/{{ vpc.vpc_id }}/diagram.mmd)
+
+{%- endfor -%}
+
+{%- else -%}
+
+## No Network Data
+
+No VPCs with custom-created resources found in this account.
+
+{%- endif -%}
+
+{{ layout.page_footer() }}

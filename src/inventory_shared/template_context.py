@@ -1,0 +1,843 @@
+# inventory_shared/template_context.py
+"""
+Jinja2 template rendering context and utilities for AWS inventory documentation.
+
+Provides template environment setup, filters, context builders, and rendering
+functions for generating markdown documentation and diagrams.
+"""
+
+import logging
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from jinja2 import (
+    Environment,
+    FileSystemLoader,
+    select_autoescape,
+    StrictUndefined,
+)
+
+logger = logging.getLogger(__name__)
+
+# Import models for type annotations
+from .models import (
+    VPC, Subnet, SecurityGroup, EC2Instance,
+    AWSOrganization, AWSAccount,
+    AWSLoadBalancer, RouteTable, NATGateway, InternetGateway,
+    RDSDatabase, ElastiCacheCluster, VPCContext,
+)
+from .cloudmapper_loader import parse_organization_data
+from .loader import load_account_data
+
+# Import diagram generators
+from .diagrams import (
+    generate_organization_plantuml,
+    generate_organization_mermaid,
+    generate_vpc_plantuml,
+    generate_vpc_mermaid,
+    generate_instance_plantuml,
+    generate_instance_mermaid,
+)
+
+
+# =============================================================================
+# Jinja2 Environment Setup
+# =============================================================================
+
+def get_template_env(templates_dir: Optional[Path] = None) -> Environment:
+    """Create and configure Jinja2 environment.
+
+    Args:
+        templates_dir: Path to templates directory. Defaults to repo root templates/.
+
+    Returns:
+        Configured Jinja2 Environment
+    """
+    if templates_dir is None:
+        # Default to templates/ at repository root
+        templates_dir = Path(__file__).parent.parent.parent / "templates"
+
+    if not templates_dir.exists():
+        raise FileNotFoundError(f"Templates directory not found: {templates_dir}")
+
+    env = Environment(
+        loader=FileSystemLoader(templates_dir),
+        autoescape=select_autoescape(),
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+
+    # Register custom filters
+    env.filters['format_date'] = _format_date_filter
+    env.filters['arn_to_name'] = _arn_to_name_filter
+    env.filters['icon'] = _icon_filter
+    env.filters['plural'] = _plural_filter
+    env.filters['sort_by'] = _sort_by_filter
+    env.filters['where'] = _where_filter
+
+    return env
+
+
+# =============================================================================
+# Custom Jinja2 Filters
+# =============================================================================
+
+def _format_date_filter(value: Optional[str]) -> str:
+    """Format ISO timestamp to readable date.
+
+    Args:
+        value: ISO timestamp string (e.g., "2024-01-01T10:00:00")
+
+    Returns:
+        Formatted date string (e.g., "2024-01-01 10:00")
+    """
+    if not value:
+        return "N/A"
+
+    if 'T' in value:
+        date_part = value.split('T')[0]
+        time_part = value.split('T')[1].split('.')[0][:5]  # HH:MM
+        return f"{date_part} {time_part}"
+
+    return value
+
+
+def _arn_to_name_filter(arn: Optional[str]) -> str:
+    """Extract resource name from ARN.
+
+    Args:
+        arn: AWS ARN string (e.g., "arn:aws:ec2:us-east-1:123456789012:instance/i-12345")
+
+    Returns:
+        Resource name (e.g., "i-12345")
+    """
+    if not arn:
+        return "N/A"
+
+    if ':' in arn:
+        return arn.split('/')[-1].split(':')[-1]
+
+    return arn
+
+
+def _icon_filter(value: Any) -> str:
+    """Render boolean/State as icon.
+
+    Args:
+        value: Boolean or truthy value
+
+    Returns:
+        "✓" if truthy, "✗" otherwise
+    """
+    return "✓" if value else "✗"
+
+
+def _plural_filter(count: int, singular: str, plural: str) -> str:
+    """Return singular or plural form based on count.
+
+    Args:
+        count: Number to check
+        singular: Singular form string
+        plural: Plural form string
+
+    Returns:
+        singular if count == 1, plural otherwise
+    """
+    return singular if count == 1 else plural
+
+
+def _sort_by_filter(items: List[Dict], attribute: str) -> List[Dict]:
+    """Sort list of dictionaries by attribute.
+
+    Args:
+        items: List of dictionaries
+        attribute: Key to sort by
+
+    Returns:
+        Sorted list
+    """
+    return sorted(items, key=lambda x: x.get(attribute, ''))
+
+
+def _where_filter(items: List[Dict], attribute: str, value: Any) -> List[Dict]:
+    """Filter list of dictionaries by attribute value.
+
+    Args:
+        items: List of dictionaries
+        attribute: Key to check
+        value: Value to match
+
+    Returns:
+        Filtered list
+    """
+    return [item for item in items if item.get(attribute) == value]
+
+
+# =============================================================================
+# Page Context Data Classes
+# =============================================================================
+
+@dataclass
+class PageContext:
+    """Global context passed to all page templates.
+
+    Uses aws_ prefix for all AWS-specific entity variables to support
+    multi-cloud future (gcp_*, azure_*).
+    """
+    account_name: str
+    generation_time: str = field(default_factory=lambda: datetime.now().isoformat())
+
+    # AWS-specific variables with aws_ prefix
+    # Note: Types are existing model classes; only variable names use aws_ prefix
+    aws_organization: Optional[Dict[str, Any]] = None  # Organization data
+    aws_regions: List[Dict[str, Any]] = field(default_factory=list)  # Region data
+    aws_vpcs: List[VPC] = field(default_factory=list)  # Uses existing VPC type
+    aws_instances: List[EC2Instance] = field(default_factory=list)  # Uses existing EC2Instance type
+
+
+# =============================================================================
+# Template Rendering Functions
+# =============================================================================
+
+def render_template(
+    template_name: str,
+    context: Dict[str, Any],
+    templates_dir: Optional[Path] = None
+) -> str:
+    """Render a Jinja2 template with the given context.
+
+    Args:
+        template_name: Name of template file (e.g., "pages/organizations.md.j2")
+        context: Template context variables
+        templates_dir: Path to templates directory (optional)
+
+    Returns:
+        Rendered template as string
+    """
+    env = get_template_env(templates_dir)
+    template = env.get_template(template_name)
+
+    try:
+        return template.render(**context)
+    except Exception as e:
+        logger.error(f"Template rendering error for {template_name}: {e}")
+        raise
+
+
+def render_template_to_file(
+    template_name: str,
+    context: Dict[str, Any],
+    output_path: Path,
+    templates_dir: Optional[Path] = None
+) -> None:
+    """Render a Jinja2 template and write to file.
+
+    Args:
+        template_name: Name of template file
+        context: Template context variables
+        output_path: Path to write rendered output
+        templates_dir: Path to templates directory (optional)
+    """
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    rendered = render_template(template_name, context, templates_dir)
+
+    with open(output_path, 'w') as f:
+        f.write(rendered)
+
+    logger.info(f"Rendered {template_name} to {output_path}")
+
+
+# =============================================================================
+# Context Builders for User Stories
+# =============================================================================
+
+def build_organizations_context(account_dir: Path) -> Dict[str, Any]:
+    """Build template context for organizations page.
+
+    Args:
+        account_dir: Path to account-data directory
+
+    Returns:
+        Dict with aws_organization key containing AWSOrganization data
+    """
+    org = parse_organization_data(account_dir)
+
+    if org:
+        # Convert to dict for template rendering
+        org_dict = {
+            'id': org.id,
+            'arn': org.arn,
+            'master_account_id': org.master_account_id,
+            'master_account_email': org.master_account_email,
+            'accounts': [
+                {
+                    'id': acc.id,
+                    'name': acc.name,
+                    'email': acc.email,
+                    'joined_method': acc.joined_method,
+                    'joined_timestamp': acc.joined_timestamp,
+                    'status': acc.status,
+                    'is_master': acc.is_master,
+                    'arn': acc.arn,
+                }
+                for acc in org.accounts
+            ]
+        }
+        return {'aws_organization': org_dict}
+
+    return {'aws_organization': None}
+
+
+def render_organizations_page(
+    account_name: str,
+    account_dir: Path,
+    output_dir: Path,
+    templates_dir: Optional[Path] = None
+) -> None:
+    """Render organizations.md page.
+
+    Args:
+        account_name: Account name
+        account_dir: Path to account-data directory
+        output_dir: Path to output directory
+        templates_dir: Path to templates directory (optional)
+    """
+    context = {
+        'account_name': account_name,
+        'generation_time': datetime.now().isoformat(),
+    }
+    context.update(build_organizations_context(account_dir))
+
+    output_path = Path(output_dir) / 'organizations.md'
+    render_template_to_file('pages/organizations.md.j2', context, output_path, templates_dir)
+
+
+def render_organization_diagrams(
+    account_name: str,
+    account_dir: Path,
+    output_dir: Path,
+    format_type: str = "both"
+) -> None:
+    """Render organization hierarchy diagrams (PlantUML and Mermaid).
+
+    Args:
+        account_name: Account name
+        account_dir: Path to account-data directory
+        output_dir: Path to output directory
+        format_type: Which formats to generate ("plantuml", "mermaid", "both")
+    """
+    org = parse_organization_data(account_dir)
+    if not org:
+        logger.info("No organization data, skipping diagrams")
+        return
+
+    diagrams_dir = Path(output_dir) / 'organizations'
+    diagrams_dir.mkdir(parents=True, exist_ok=True)
+
+    # Generate PlantUML
+    if format_type in ('plantuml', 'both'):
+        plantuml_path = diagrams_dir / 'hierarchy.puml'
+        plantuml_content = generate_organization_plantuml(org)
+        with open(plantuml_path, 'w') as f:
+            f.write(plantuml_content)
+        logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+
+    # Generate Mermaid
+    if format_type in ('mermaid', 'both'):
+        mermaid_path = diagrams_dir / 'hierarchy.mmd'
+        mermaid_content = generate_organization_mermaid(org)
+        with open(mermaid_path, 'w') as f:
+            f.write(mermaid_content)
+        logger.info(f"Generated Mermaid diagram: {mermaid_path}")
+
+
+# =============================================================================
+# Network Documentation (User Story 3)
+# =============================================================================
+
+def build_networks_context(account_dir: Path, region: str = "us-east-1") -> Dict[str, Any]:
+    """Build template context for networks page.
+
+    Aggregates all resources by VPC and builds VPCContext objects.
+
+    Args:
+        account_dir: Path to account-data/{account_name} directory
+        region: AWS region to load
+
+    Returns:
+        Dict with aws_vpcs key containing list of VPCContext dicts
+    """
+    # Load data directly using cloudmapper_loader
+    # account_dir is like account-data/outlogic
+    from .cloudmapper_loader import (
+        load_vpcs, load_subnets, load_security_groups, load_instances,
+        load_ecs_clusters,
+    )
+
+    # Load all resources for this region
+    vpcs = load_vpcs(account_dir, region)
+    subnets = load_subnets(account_dir, region)
+    security_groups = load_security_groups(account_dir, region)
+    instances = load_instances(account_dir, region)
+    ecs_clusters = load_ecs_clusters(account_dir, region)
+
+    # Build VPCContext objects
+    vpc_contexts: Dict[str, VPCContext] = {}
+
+    for vpc_id, vpc in vpcs.items():
+        # Skip default VPCs with no custom resources
+        if vpc.is_default:
+            continue
+
+        ctx = VPCContext(vpc=vpc)
+
+        # Add subnets
+        for subnet_id, subnet in subnets.items():
+            if subnet.vpc_id == vpc_id:
+                ctx.subnets[subnet_id] = subnet
+
+        # Add security groups
+        for sg_id, sg in security_groups.items():
+            if sg.vpc_id == vpc_id:
+                ctx.security_groups[sg_id] = sg
+
+        # Add instances
+        for instance_id, instance in instances.items():
+            if instance.vpc_id == vpc_id:
+                ctx.instances[instance_id] = instance
+
+        # Add ECS clusters
+        for cluster_name, cluster in ecs_clusters.items():
+            # ECS clusters don't have vpc_id in the basic model
+            # Skip for now as they'd need additional processing
+            pass
+
+        vpc_contexts[vpc_id] = ctx
+
+    # Filter to only VPCs with custom resources
+    vpcs_with_resources = [
+        _vpc_context_to_dict(ctx, region)
+        for ctx in vpc_contexts.values()
+        if ctx.has_custom_resources
+    ]
+
+    return {'aws_vpcs': vpcs_with_resources}
+
+
+def _vpc_context_to_dict(ctx: VPCContext, region: str = "us-east-1") -> Dict[str, Any]:
+    """Convert VPCContext to dict for template rendering."""
+    return {
+        'vpc_id': ctx.vpc.vpc_id,
+        'name': ctx.vpc.name,
+        'cidr_block': ctx.vpc.cidr_block,
+        'state': ctx.vpc.state,
+        'region': region,
+        'subnets': list(ctx.subnets.values()),
+        'security_groups': list(ctx.security_groups.values()),
+        'instances': list(ctx.instances.values()),
+        'ecs_clusters': list(ctx.ecs_clusters.values()),
+        'load_balancers': list(ctx.load_balancers.values()),
+    }
+
+
+def render_networks_page(
+    account_name: str,
+    account_dir: Path,
+    output_dir: Path,
+    templates_dir: Optional[Path] = None
+) -> None:
+    """Render networks.md page.
+
+    Args:
+        account_name: Account name
+        account_dir: Path to account-data directory (full path including account name)
+        output_dir: Path to output directory
+        templates_dir: Path to templates directory (optional)
+    """
+    # Get all regions with data
+    regions = []
+    for item in account_dir.iterdir():
+        if item.is_dir() and not item.name.startswith('.'):
+            regions.append(item.name)
+
+    all_vpcs = []
+    for region in regions:
+        context = build_networks_context(account_dir, region)
+        all_vpcs.extend(context.get('aws_vpcs', []))
+
+    full_context = {
+        'account_name': account_name,
+        'generation_time': datetime.now().isoformat(),
+        'aws_vpcs': all_vpcs,
+    }
+
+    output_path = Path(output_dir) / 'networks.md'
+    render_template_to_file('pages/networks.md.j2', full_context, output_path, templates_dir)
+
+
+def render_network_diagrams(
+    account_name: str,
+    account_dir: Path,
+    output_dir: Path,
+    format_type: str = "both"
+) -> None:
+    """Render network diagrams for each VPC.
+
+    Args:
+        account_name: Account name
+        account_dir: Path to account-data directory (full path including account name)
+        output_dir: Path to output directory
+        format_type: Which formats to generate ("plantuml", "mermaid", "both")
+    """
+    # Get all regions with data
+    regions = []
+    for item in account_dir.iterdir():
+        if item.is_dir() and not item.name.startswith('.'):
+            regions.append(item.name)
+
+    for region in regions:
+        context = build_networks_context(account_dir, region)
+
+        for vpc_dict in context.get('aws_vpcs', []):
+            vpc_id = vpc_dict['vpc_id']
+
+            # Generate PlantUML
+            if format_type in ('plantuml', 'both'):
+                plantuml = generate_vpc_plantuml(vpc_dict)
+                vpc_diagrams_dir = Path(output_dir) / 'networks' / vpc_id
+                vpc_diagrams_dir.mkdir(parents=True, exist_ok=True)
+                plantuml_path = vpc_diagrams_dir / 'diagram.puml'
+                with open(plantuml_path, 'w') as f:
+                    f.write(plantuml)
+                logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+
+            # Generate Mermaid
+            if format_type in ('mermaid', 'both'):
+                mermaid = generate_vpc_mermaid(vpc_dict)
+                vpc_diagrams_dir = Path(output_dir) / 'networks' / vpc_id
+                vpc_diagrams_dir.mkdir(parents=True, exist_ok=True)
+                mermaid_path = vpc_diagrams_dir / 'diagram.mmd'
+                with open(mermaid_path, 'w') as f:
+                    f.write(mermaid)
+                logger.info(f"Generated Mermaid diagram: {mermaid_path}")
+
+
+# =============================================================================
+# INSTANCE DOCUMENTATION
+# =============================================================================
+
+def build_instances_context(account_dir: Path, region: str = "us-east-1",
+                            neo4j_uri: str = "bolt://localhost:7687") -> Dict[str, Any]:
+    """Build template context for instances page with connectivity.
+
+    Loads EC2 instances from CloudMapper and enriches with:
+    - Security group details
+    - Load balancer associations (from Neo4j, gracefully degrades)
+    - Additional instance attributes (if needed via boto3)
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        region: AWS region to load instances from
+        neo4j_uri: Neo4j connection URI for load balancer queries
+
+    Returns:
+        Context dict with aws_instances list of enriched instance data
+    """
+    from .cloudmapper_loader import load_instances, load_security_groups
+    from .cartography_loader import connect_to_neo4j, query_load_balancers
+
+    instances_dict = load_instances(account_dir, region)
+    sg_lookup = load_security_groups(account_dir, region)
+
+    # Try to connect to Neo4j for load balancer data
+    neo4j_conn = connect_to_neo4j(neo4j_uri)
+
+    # Enrich instances with connectivity info
+    enriched_instances = []
+    for instance in instances_dict.values():
+        instance_dict = asdict(instance)
+
+        # Add security group details
+        sg_details = []
+        for sg_id in instance.security_groups:
+            if sg_id in sg_lookup:
+                sg = sg_lookup[sg_id]
+                sg_details.append({
+                    'group_id': sg.group_id,
+                    'group_name': sg.group_name,
+                    'description': sg.description
+                })
+        instance_dict['security_groups_details'] = sg_details
+
+        # Query load balancers from Neo4j (if available)
+        load_balancers = []
+        if neo4j_conn:
+            load_balancers = query_load_balancers(neo4j_conn, instance.instance_id)
+        instance_dict['load_balancers'] = [asdict(lb) for lb in load_balancers]
+
+        # IAM role is already in the model
+        instance_dict['iam_role'] = instance.iam_role
+
+        # Add monitoring state (from CloudMapper data)
+        instance_dict['monitoring'] = getattr(instance, 'monitoring', False)
+
+        enriched_instances.append(instance_dict)
+
+    # Close Neo4j connection if we made one
+    if neo4j_conn:
+        neo4j_conn.close()
+
+    return {
+        'aws_instances': enriched_instances,
+        'generation_time': datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def render_instances_page(account_dir: Path, output_dir: Path,
+                          account_name: str, region: str = "us-east-1",
+                          neo4j_uri: str = "bolt://localhost:7687") -> None:
+    """Render instances.md page with detailed instance information.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        account_name: AWS account name
+        region: AWS region
+        neo4j_uri: Neo4j connection URI
+    """
+    context = build_instances_context(account_dir, region, neo4j_uri)
+    context['account_name'] = account_name
+
+    render_template_to_file('pages/instances.md.j2', context, output_dir / 'instances.md')
+
+
+def render_instance_diagrams(account_dir: Path, output_dir: Path,
+                             region: str = "us-east-1",
+                             diagram_format: str = "both") -> None:
+    """Render instance connectivity diagrams (PlantUML and Mermaid).
+
+    Generates per-instance diagrams showing:
+    - VPC and subnet placement
+    - Security group attachments
+    - Load balancer associations (if any)
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        region: AWS region
+        diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
+    """
+    from .cloudmapper_loader import load_instances, load_vpcs, load_subnets, load_security_groups
+
+    instances_dict = load_instances(account_dir, region)
+    vpcs_dict = load_vpcs(account_dir, region)
+    subnets_dict = load_subnets(account_dir, region)
+    security_groups_dict = load_security_groups(account_dir, region)
+
+    for instance in instances_dict.values():
+        instance_dir = output_dir / 'instances' / instance.instance_id
+        instance_dir.mkdir(parents=True, exist_ok=True)
+
+        # Gather related resources
+        vpc = vpcs_dict.get(instance.vpc_id)
+        subnet = subnets_dict.get(instance.subnet_id) if instance.subnet_id else None
+        instance_sgs = [security_groups_dict.get(sg_id) for sg_id in instance.security_groups if sg_id in security_groups_dict]
+        instance_sgs = [sg for sg in instance_sgs if sg is not None]
+
+        # Build instance dict for diagram generation
+        instance_dict = {
+            'instance': instance,
+            'vpc': vpc,
+            'subnet': subnet,
+            'security_groups': instance_sgs,
+        }
+
+        if diagram_format in ('plantuml', 'both'):
+            plantuml = generate_instance_plantuml(instance_dict)
+            (instance_dir / 'diagram.puml').write_text(plantuml)
+
+        if diagram_format in ('mermaid', 'both'):
+            mermaid = generate_instance_mermaid(instance_dict)
+            (instance_dir / 'diagram.mmd').write_text(mermaid)
+
+
+# =============================================================================
+# REGION DOCUMENTATION (User Story 2)
+# =============================================================================
+
+def build_regions_context(account_dir: Path) -> Dict[str, Any]:
+    """Build template context for regions page.
+
+    Scans all regions and detects those with custom-created resources,
+    building AWSRegion objects with custom resource counts.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+
+    Returns:
+        Context dict with aws_regions list of regions with custom resources
+    """
+    from .cloudmapper_loader import (
+        load_vpcs, load_subnets, load_security_groups, load_instances,
+    )
+
+    # Get all region directories
+    regions = []
+    for item in account_dir.iterdir():
+        if item.is_dir() and not item.name.startswith('.'):
+            regions.append(item.name)
+
+    regions_with_custom_resources = []
+
+    for region in sorted(regions):
+        # Load resources for this region
+        vpcs_dict = load_vpcs(account_dir, region)
+        subnets_dict = load_subnets(account_dir, region)
+        security_groups_dict = load_security_groups(account_dir, region)
+        instances_dict = load_instances(account_dir, region)
+
+        # Count custom resources (non-default)
+        # VPCs: custom if is_default is False
+        custom_vpcs = sum(1 for vpc in vpcs_dict.values() if not vpc.is_default)
+
+        # Security groups: custom if name doesn't start with 'default'
+        custom_sgs = sum(1 for sg in security_groups_dict.values()
+                         if not sg.group_name.startswith('default'))
+
+        # Instances and subnets: all are custom-created
+        custom_instances = len(instances_dict)
+        custom_subnets = len(subnets_dict)
+
+        # Only include regions with at least one custom resource
+        if custom_vpcs + custom_sgs + custom_instances + custom_subnets > 0:
+            custom_resources = {
+                'vpcs': custom_vpcs,
+                'subnets': custom_subnets,
+                'security_groups': custom_sgs,
+                'instances': custom_instances,
+            }
+
+            # Remove zero-count resources
+            custom_resources = {k: v for k, v in custom_resources.items() if v > 0}
+
+            region_obj = {
+                'name': region,
+                'custom_resources': custom_resources,
+            }
+            regions_with_custom_resources.append(region_obj)
+
+    return {
+        'aws_regions': regions_with_custom_resources,
+        'generation_time': datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def render_regions_page(account_dir: Path, output_dir: Path,
+                        account_name: str) -> None:
+    """Render regions.md page with region summaries.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        account_name: AWS account name
+    """
+    context = build_regions_context(account_dir)
+    context['account_name'] = account_name
+
+    render_template_to_file('pages/regions.md.j2', context, output_dir / 'regions.md')
+
+
+# =============================================================================
+# DIAGRAM VALIDATION
+# =============================================================================
+
+def validate_plantuml_syntax(plantuml_content: str) -> bool:
+    """Validate basic PlantUML syntax.
+
+    Performs basic validation checks:
+    - Matching @startuml/@enduml tags
+    - No obviously malformed lines
+
+    Args:
+        plantuml_content: PlantUML diagram source
+
+    Returns:
+        True if syntax appears valid, False otherwise
+    """
+    if not plantuml_content:
+        return False
+
+    lines = plantuml_content.strip().split('\n')
+
+    # Check for start/end markers
+    has_start = any('@startuml' in line.lower() for line in lines)
+    has_end = any('@enduml' in line.lower() for line in lines)
+
+    if not (has_start and has_end):
+        return False
+
+    # Basic checks for common syntax errors
+    for line in lines:
+        line = line.strip()
+        # Skip empty lines and comments
+        if not line or line.startswith("!"):
+            continue
+        # Check for unbalanced braces in object definitions
+        if line.count('{') != line.count('}'):
+            # Allow single braces (start or end of block)
+            if line.count('{') > 1 or line.count('}') > 1:
+                return False
+
+    return True
+
+
+def validate_mermaid_syntax(mermaid_content: str) -> bool:
+    """Validate basic Mermaid syntax.
+
+    Performs basic validation checks:
+    - Valid graph type declaration
+    - No obviously malformed lines
+
+    Args:
+        mermaid_content: Mermaid diagram source
+
+    Returns:
+        True if syntax appears valid, False otherwise
+    """
+    if not mermaid_content:
+        return False
+
+    lines = mermaid_content.strip().split('\n')
+
+    # Check for valid graph type declaration
+    valid_graph_types = ['graph TD', 'graph LR', 'graph TB', 'graph BT', 'graph RL', 'flowchart TD', 'flowchart LR', 'sequenceDiagram', 'classDiagram', 'stateDiagram-v2', 'erDiagram', 'pie']
+    has_graph_decl = False
+
+    for line in lines:
+        line = line.strip()
+        if line in valid_graph_types:
+            has_graph_decl = True
+            break
+
+    if not has_graph_decl:
+        return False
+
+    # Basic syntax checks
+    for line in lines:
+        # Skip empty lines and comments
+        if not line or line.startswith('%%'):
+            continue
+        # Check for basic node/connection patterns (very basic)
+        # This is a simple heuristic, not a full parser
+        if '-->' in line or '-.->' in line or '--' in line:
+            # Looks like a relationship
+            parts = line.split('-->')
+            if len(parts) == 2 and not all(p.strip() for p in parts):
+                return False
+
+    return True

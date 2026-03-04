@@ -15,7 +15,7 @@ from cartocloud.builders.plantuml.scanner import PlantUMLScanner
 def main() -> None:
     """Run the scanner and generator."""
     # Paths
-    stdlib_path = Path("/home/slavko/tmp/plantuml-stdlib")
+    stdlib_path = Path("/home/slavko/tmp/PLANTUML/plantuml-stdlib")
     output_path = Path(
         "/home/slavko/personal/DEVOPS_EXPERIMENTS/CartoCloud/CartoCloud/src/cartocloud/builders/plantuml/stdlib"
     )

@@ -1,0 +1,40 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("AWS Organization", account_name) }}
+
+{% if aws_organization -%}
+## AWS Organization
+
+**Organization ID**: `{{ aws_organization.id }}`
+**Master Account**: `{{ aws_organization.master_account_id }}`
+**Master Email**: {{ aws_organization.master_account_email }}
+
+---
+
+## Accounts
+
+| Account ID | Name | Email | Type | Status | Joined Method |
+|------------|------|-------|------|--------|---------------|
+{% for account in aws_organization.accounts -%}
+| {{ account.id }} | {{ account.name }} | {{ account.email }} | {{ 'Master' if account.is_master else 'Tenant' }} | {{ account.status }} | {{ account.joined_method }} |
+{% endfor %}
+
+---
+
+## Diagrams
+
+Organization hierarchy diagrams:
+
+- **PlantUML**: [organizations/hierarchy.puml](organizations/hierarchy.puml)
+- **Mermaid**: [organizations/hierarchy.mmd](organizations/hierarchy.mmd)
+
+{%- else -%}
+
+## No Organization Data
+
+AWS Organizations data is not available for this account. This may indicate:
+- The account is not part of an AWS Organization
+- CloudMapper was not run with organizations data collection enabled
+
+{%- endif -%}
+
+{{ layout.page_footer() }}

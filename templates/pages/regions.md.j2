@@ -1,0 +1,64 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("Region Documentation", account_name) }}
+
+This document provides an overview of all AWS regions containing custom-created resources and their resource counts.
+
+---
+
+## Summary
+
+| Region | Instances | VPCs | Security Groups | Total Resources |
+|--------|-----------|------|-----------------|----------------|
+{% for region in aws_regions -%}
+| {{ region.name }} | {{ region.custom_resources.get('instances', 0) }} | {{ region.custom_resources.get('vpcs', 0) }} | {{ region.custom_resources.get('security_groups', 0) }} | {{ region.custom_resources.values() | sum }} |
+{% endfor %}
+
+---
+
+{% for region in aws_regions -%}
+## Region: {{ region.name }}
+
+### Custom Resources
+
+| Resource Type | Count |
+|---------------|-------|
+{% for resource_type, count in region.custom_resources.items() -%}
+| {{ resource_type }} | {{ count }} |
+{% endfor %}
+
+### Resource Breakdown
+
+{% if region.custom_resources.get('instances', 0) > 0 -%}
+**Instances**: {{ region.custom_resources.get('instances', 0) }}
+- Custom-created EC2 instances deployed in this region
+
+{% endif -%}
+{% if region.custom_resources.get('vpcs', 0) > 0 -%}
+**VPCs**: {{ region.custom_resources.get('vpcs', 0) }}
+- Custom-created Virtual Private Clouds
+
+{% endif -%}
+{% if region.custom_resources.get('security_groups', 0) > 0 -%}
+**Security Groups**: {{ region.custom_resources.get('security_groups', 0) }}
+- Custom-created security groups (non-default)
+
+{% endif -%}
+{% if region.custom_resources.get('subnets', 0) > 0 -%}
+**Subnets**: {{ region.custom_resources.get('subnets', 0) }}
+- Custom-created subnets
+
+{% endif -%}
+
+---
+
+{%- endfor -%}
+
+{%- if not aws_regions -%}
+
+## No Custom Resources Found
+
+No regions with custom-created resources found in this account.
+
+{%- endif -%}
+
+{{ layout.page_footer() }}

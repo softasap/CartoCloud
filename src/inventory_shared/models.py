@@ -90,6 +90,155 @@ class EKSCluster:
 
 
 @dataclass
+class AWSAccount:
+    """AWS Account within an Organization."""
+    id: str
+    name: str
+    email: str
+    joined_method: str = "CREATED"  # CREATED or INVITED
+    joined_timestamp: str = ""
+    status: str = "ACTIVE"  # ACTIVE or SUSPENDED
+    is_master: bool = False
+    arn: str = ""
+
+
+@dataclass
+class AWSOrganization:
+    """AWS Organization with linked accounts."""
+    id: str
+    arn: str = ""
+    master_account_id: str = ""
+    master_account_email: str = ""
+    accounts: List[AWSAccount] = field(default_factory=list)
+
+
+@dataclass
+class AWSRegion:
+    """AWS region with deployed resources."""
+    name: str  # e.g., "us-east-1"
+    custom_resources: Dict[str, int] = field(default_factory=dict)  # Resource type -> count
+
+
+@dataclass
+class AWSLoadBalancer:
+    """Load balancer (ELB/ALB/NLB) with registered instances."""
+    arn: str
+    name: str
+    dns_name: str
+    lb_type: str = "network"  # application, network, gateway
+    vpc_id: str = ""
+    subnet_ids: List[str] = field(default_factory=list)
+    registered_instances: List[str] = field(default_factory=list)  # instance IDs
+
+
+@dataclass
+class RouteTable:
+    """Route table for VPC routing."""
+    route_table_id: str
+    vpc_id: str
+    name: Optional[str] = None
+    associations: List[str] = field(default_factory=list)  # subnet IDs
+    routes: List[Dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class NATGateway:
+    """NAT Gateway for outbound internet access."""
+    nat_gateway_id: str
+    vpc_id: str
+    subnet_id: str = ""
+    state: str = "available"
+    public_ip: str = ""
+
+
+@dataclass
+class InternetGateway:
+    """Internet Gateway for internet access."""
+    igw_id: str
+    vpc_id: str = ""
+    name: Optional[str] = None
+
+
+@dataclass
+class RDSDatabase:
+    """RDS Database instance."""
+    db_instance_id: str
+    db_name: str
+    engine: str
+    engine_version: str
+    instance_type: str
+    vpc_id: str
+    subnet_group: str = ""
+    status: str = "available"
+    endpoint: str = ""
+
+
+@dataclass
+class ElastiCacheCluster:
+    """ElastiCache (Redis/Memcached) cluster."""
+    cluster_id: str
+    engine: str  # redis, memcached
+    engine_version: str
+    node_type: str
+    num_cache_nodes: int
+    vpc_id: str
+    subnet_group: str = ""
+    status: str = "available"
+    endpoint: str = ""
+
+
+@dataclass
+class VPCContext:
+    """Aggregates all resources within a VPC for network documentation.
+
+    This is a first-class object that contains all resources deployed in a VPC,
+    with their relationships already resolved.
+    """
+    vpc: VPC
+    subnets: Dict[str, Subnet] = field(default_factory=dict)
+    security_groups: Dict[str, SecurityGroup] = field(default_factory=dict)
+    instances: Dict[str, EC2Instance] = field(default_factory=dict)
+    ecs_clusters: Dict[str, ECSCluster] = field(default_factory=dict)
+    load_balancers: Dict[str, AWSLoadBalancer] = field(default_factory=dict)
+    route_tables: Dict[str, RouteTable] = field(default_factory=dict)
+    nat_gateways: Dict[str, NATGateway] = field(default_factory=dict)
+    internet_gateway: Optional[InternetGateway] = None
+    rds_databases: Dict[str, RDSDatabase] = field(default_factory=dict)
+    elasticache_clusters: Dict[str, ElastiCacheCluster] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return self.vpc.name or self.vpc.vpc_id
+
+    @property
+    def region(self) -> str:
+        # Extract region from VPC ID or from subnet
+        if self.subnets:
+            return list(self.subnets.values())[0].availability_zone.rstrip('abcdefghijklmnopqrstuvwxyz')
+        return "unknown"
+
+    @property
+    def has_custom_resources(self) -> bool:
+        """Returns True if VPC has any user-created resources."""
+        if self.instances:
+            return True
+        if self.ecs_clusters:
+            return True
+        if self.load_balancers:
+            return True
+        if self.rds_databases:
+            return True
+        if self.elasticache_clusters:
+            return True
+        # Check for non-default security groups
+        non_default_sgs = [sg for sg in self.security_groups.values()
+                          if not sg.group_name.startswith('default')]
+        if non_default_sgs:
+            return True
+        return False
+
+
+@dataclass
 class AccountData:
     """Container for all account data with indexed lookups."""
     account_name: str

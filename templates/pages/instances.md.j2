@@ -1,0 +1,96 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("Instance Documentation", account_name) }}
+
+{% if aws_instances -%}
+This document provides detailed information for all EC2 instances, including their network connectivity context.
+
+---
+
+## Summary
+
+| Instance ID | Name | Type | State | VPC | Subnet | Private IP | Public IP |
+|-------------|------|------|-------|-----|--------|------------|-----------|
+{% for instance in aws_instances -%}
+| {{ instance.instance_id }} | {{ instance.tags.get('Name', 'N/A') }} | {{ instance.instance_type }} | {{ instance.state }} | {{ instance.vpc_id }} | {{ instance.subnet_id | default('N/A') }} | {{ instance.private_ip | default('N/A') }} | {{ instance.public_ip | default('N/A') }} |
+{% endfor %}
+
+---
+
+{% for instance in aws_instances -%}
+## Instance: {{ instance.instance_id }}
+
+### Properties
+
+| Property | Value |
+|----------|-------|
+| **Instance ID** | `{{ instance.instance_id }}` |
+| **Type** | {{ instance.instance_type }} |
+| **State** | {{ instance.state }} |
+| **Launch Time** | {{ instance.launch_time | default('N/A') }} |
+| **Architecture** | {{ instance.architecture | default('N/A') }} |
+| **Platform** | {{ instance.platform | default('N/A') }} |
+| **Monitoring** | {{ instance.monitoring | icon if instance.monitoring else 'Disabled' }} |
+
+### Network
+
+| Property | Value |
+|----------|-------|
+| **VPC ID** | `{{ instance.vpc_id }}` |
+| **Subnet ID** | `{{ instance.subnet_id | default('N/A') }}` |
+| **Private IP** | {{ instance.private_ip | default('N/A') }} |
+| **Public IP** | {{ instance.public_ip | default('N/A') }} |
+
+### Security Groups
+
+| Group ID | Name | Description |
+|----------|------|-------------|
+{% for sg in instance.security_groups_details -%}
+| {{ sg.group_id }} | {{ sg.group_name }} | {{ sg.description }} |
+{% endfor %}
+
+{% if instance.load_balancers -%}
+### Load Balancers
+
+| Load Balancer | Type | DNS Name |
+|---------------|------|----------|
+{% for lb in instance.load_balancers -%}
+| {{ lb.name }} | {{ lb.lb_type }} | {{ lb.dns_name }} |
+{% endfor %}
+{% endif -%}
+
+### IAM Role
+
+{% if instance.iam_role -%}
+**IAM Role**: `{{ instance.iam_role }}`
+{% else -%}
+**IAM Role**: None
+{% endif -%}
+
+### Tags
+
+| Key | Value |
+|-----|-------|
+{% for key, value in instance.tags.items() -%}
+| {{ key }} | {{ value }} |
+{% endfor %}
+
+---
+
+## Diagram
+
+Network connectivity diagram for this instance:
+
+- **PlantUML**: [instances/{{ instance.instance_id }}/diagram.puml](instances/{{ instance.instance_id }}/diagram.puml)
+- **Mermaid**: [instances/{{ instance.instance_id }}/diagram.mmd](instances/{{ instance.instance_id }}/diagram.mmd)
+
+{%- endfor -%}
+
+{%- else -%}
+
+## No Instances Found
+
+No EC2 instances found in this account.
+
+{%- endif -%}
+
+{{ layout.page_footer() }}

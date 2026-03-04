@@ -12,7 +12,8 @@ from typing import Dict, List, Optional
 
 from .models import (
     VPC, Subnet, SecurityGroup, EC2Instance,
-    ECSCluster, ECSService, AccountData
+    ECSCluster, ECSService, AccountData,
+    AWSOrganization, AWSAccount,
 )
 
 logger = logging.getLogger(__name__)
@@ -216,3 +217,129 @@ def load_ecs_services(account_dir: Path, region: str = "us-east-1") -> Dict[str,
     # This would require additional API calls or custom collection
     logger.info("ECS services not available in standard CloudMapper data")
     return {}
+
+
+def is_custom_resource(resource_data: dict, resource_type: str) -> bool:
+    """Determine if a resource is custom-created (not a default AWS resource).
+
+    Args:
+        resource_data: Raw resource data from CloudMapper
+        resource_type: Type of resource (vpc, security_group, etc.)
+
+    Returns:
+        True if resource is custom-created, False if it's a default AWS resource
+    """
+    if resource_type == "vpc":
+        # VPC is custom if IsDefault is False or not set
+        return not resource_data.get('IsDefault', False)
+
+    elif resource_type == "security_group":
+        # Security group is custom if name doesn't start with "default"
+        # AND it has custom rules (not just the default egress all)
+        group_name = resource_data.get('GroupName', '')
+        if group_name.startswith('default'):
+            return False
+
+        # Check if it has custom rules beyond default egress
+        inbound = resource_data.get('IpPermissions', [])
+        outbound = resource_data.get('IpPermissionsEgress', [])
+
+        # Default security group has no inbound rules and one egress-all rule
+        has_custom_inbound = len(inbound) > 0
+        has_custom_outbound = len(outbound) > 1 or (
+            len(outbound) == 1 and
+            not outbound[0].get('IpRanges', [{}])[0].get('CidrIp') == '0.0.0.0/0'
+        )
+
+        return has_custom_inbound or has_custom_outbound
+
+    # EC2 instances, ECS clusters, etc. are always custom-created
+    return True
+
+
+def parse_organization_data(account_dir: Path) -> Optional[AWSOrganization]:
+    """Parse AWS Organizations data from CloudMapper.
+
+    Args:
+        account_dir: Path to account-data directory
+
+    Returns:
+        AWSOrganization object with master and tenant accounts, or None if no org data
+    """
+    # First, try to get organization details
+    org_file = None
+    for region_dir in account_dir.iterdir():
+        if region_dir.is_dir():
+            org_file = region_dir / "organizations-describe-organization.json"
+            if org_file.exists():
+                break
+
+    if not org_file or not org_file.exists():
+        logger.info("No organization data found (organizations-describe-organization.json)")
+        return None
+
+    org_data = _load_json_file(org_file)
+    if not org_data or 'Organization' not in org_data:
+        logger.info("No organization data in file")
+        return None
+
+    org_info = org_data['Organization']
+    org_id = org_info.get('Id', '')
+    master_account_id = org_info.get('MasterAccountId', '')
+    master_account_email = org_info.get('MasterAccountEmail', '')
+    org_arn = org_info.get('Arn', '')
+
+    # Now load the accounts list
+    accounts_file = None
+    for region_dir in account_dir.iterdir():
+        if region_dir.is_dir():
+            accounts_file = region_dir / "organizations-list-accounts.json"
+            if accounts_file.exists():
+                break
+
+    if not accounts_file or not accounts_file.exists():
+        logger.warning("Organization found but no accounts list (organizations-list-accounts.json)")
+        return AWSOrganization(
+            id=org_id,
+            arn=org_arn,
+            master_account_id=master_account_id,
+            master_account_email=master_account_email,
+            accounts=[]
+        )
+
+    accounts_data = _load_json_file(accounts_file)
+    if not accounts_data or 'Accounts' not in accounts_data:
+        logger.warning("No accounts data in file")
+        return AWSOrganization(
+            id=org_id,
+            arn=org_arn,
+            master_account_id=master_account_id,
+            master_account_email=master_account_email,
+            accounts=[]
+        )
+
+    accounts = []
+    for acct_data in accounts_data['Accounts']:
+        account_id = acct_data.get('Id', '')
+        is_master = (account_id == master_account_id)
+
+        account = AWSAccount(
+            id=account_id,
+            name=acct_data.get('Name', ''),
+            email=acct_data.get('Email', ''),
+            joined_method=acct_data.get('JoinedMethod', 'CREATED'),
+            joined_timestamp=acct_data.get('JoinedTimestamp', ''),
+            status=acct_data.get('Status', 'ACTIVE'),
+            is_master=is_master,
+            arn=acct_data.get('Arn', '')
+        )
+        accounts.append(account)
+
+    logger.info(f"Loaded organization {org_id} with {len(accounts)} accounts")
+    return AWSOrganization(
+        id=org_id,
+        arn=org_arn,
+        master_account_id=master_account_id,
+        master_account_email=master_account_email,
+        accounts=accounts
+    )

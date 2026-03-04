@@ -8,9 +8,12 @@ Loads AWS resource data from Cartography's Neo4j database.
 import logging
 from typing import Dict, List, Optional
 
-from .models import EKSCluster, EC2Instance
+from .models import EKSCluster, EC2Instance, AWSLoadBalancer
 
 logger = logging.getLogger(__name__)
+
+# Global flag to skip Neo4j connection entirely (set by --no-neo4j CLI flag)
+NEO4J_ENABLED = True
 
 # Try to import neo4j, but make it optional
 try:
@@ -72,15 +75,36 @@ class Neo4jConnection:
 def connect_to_neo4j(uri: str = "bolt://localhost:7687") -> Optional[Neo4jConnection]:
     """Create and return a Neo4j connection.
 
-    Returns None if connection fails or neo4j package is unavailable.
+    Returns None if:
+    - NEO4J_ENABLED is False (--no-neo4j flag was used)
+    - neo4j package is unavailable
+    - Connection fails
+
+    Args:
+        uri: Neo4j connection URI
+
+    Returns:
+        Neo4jConnection object if successful, None otherwise
     """
+    if not NEO4J_ENABLED:
+        logger.info("Neo4j integration disabled by --no-neo4j flag")
+        return None
+
     if not NEO4J_AVAILABLE:
+        logger.warning("Cannot connect: neo4j package not installed")
         return None
 
     conn = Neo4jConnection(uri)
     if conn.connect():
         return conn
     return None
+
+
+def disable_neo4j() -> None:
+    """Disable Neo4j integration (called when --no-neo4j flag is used)."""
+    global NEO4J_ENABLED
+    NEO4J_ENABLED = False
+    logger.info("Neo4j integration disabled")
 
 
 def load_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, EKSCluster]:
@@ -239,3 +263,93 @@ def load_entity_relationships(
             relationships[rel_type].append(record.get('node'))
 
     return relationships
+
+
+def query_load_balancers(
+    conn: Neo4jConnection,
+    instance_id: str
+) -> List[AWSLoadBalancer]:
+    """Query load balancers for a specific instance.
+
+    Args:
+        conn: Active Neo4j connection
+        instance_id: EC2 instance ID
+
+    Returns:
+        List of AWSLoadBalancer objects that have this instance registered
+    """
+    if not conn or not conn.connected:
+        return []
+
+    # Query for both ELB (MEMBER_OF_ELB) and ALB/NLB (MEMBER_OF_TARGET_GROUP)
+    query = """
+    MATCH (i:EC2Instance {instance_id: $instance_id})
+    OPTIONAL MATCH (i)-[:MEMBER_OF_ELB]->(lb:LoadBalancer)
+    OPTIONAL MATCH (i)-[:MEMBER_OF_TARGET_GROUP]->(tg:TargetGroup)-[:MEMBER_OF_LB]->(lb:LoadBalancer)
+    RETURN DISTINCT lb.load_balancer_arn as arn,
+                    lb.load_balancer_name as name,
+                    lb.dns_name as dns_name,
+                    lb.vpc_id as vpc_id
+    """
+
+    results = conn.run_query(query, {"instance_id": instance_id})
+
+    load_balancers = []
+    for record in results:
+        arn = record.get('arn')
+        if arn:
+            # Determine LB type from ARN
+            if 'app/' in arn or 'application/' in arn.lower():
+                lb_type = "application"
+            elif 'net/' in arn or 'network/' in arn.lower():
+                lb_type = "network"
+            elif 'amazonaws.com' in arn:
+                lb_type = "network"  # Classic ELB
+            else:
+                lb_type = "gateway"
+
+            lb = AWSLoadBalancer(
+                arn=arn,
+                name=record.get('name', arn_to_name(arn)),
+                dns_name=record.get('dns_name', ''),
+                lb_type=lb_type,
+                vpc_id=record.get('vpc_id', ''),
+                registered_instances=[instance_id]
+            )
+            load_balancers.append(lb)
+
+    return load_balancers
+
+
+def query_all_instance_load_balancers(
+    conn: Neo4jConnection,
+    instance_ids: List[str]
+) -> Dict[str, List[AWSLoadBalancer]]:
+    """Query load balancers for multiple instances.
+
+    Args:
+        conn: Active Neo4j connection
+        instance_ids: List of EC2 instance IDs
+
+    Returns:
+        Dict mapping instance_id to list of AWSLoadBalancer objects
+    """
+    if not conn or not conn.connected or not instance_ids:
+        return {}
+
+    result: Dict[str, List[AWSLoadBalancer]] = {}
+    for instance_id in instance_ids:
+        lbs = query_load_balancers(conn, instance_id)
+        if lbs:
+            result[instance_id] = lbs
+
+    return result
+
+
+def arn_to_name(arn: str) -> str:
+    """Extract resource name from ARN."""
+    if not arn:
+        return "unknown"
+    if '/' in arn:
+        return arn.split('/')[-1].split(':')[0]
+    return arn
