@@ -6,7 +6,7 @@ Loads AWS resource data from Cartography's Neo4j database.
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .models import EKSCluster, EC2Instance, AWSLoadBalancer
 
@@ -58,7 +58,7 @@ class Neo4jConnection:
             self.driver = None
             self.connected = False
 
-    def run_query(self, query: str, params: Dict = None) -> List[Dict]:
+    def run_query(self, query: str, params: Dict[str, Any] | None = None) -> List[Dict[str, Any]]:
         """Run a Cypher query and return results as list of dicts."""
         if not self.connected or not self.driver:
             return []
@@ -353,3 +353,105 @@ def arn_to_name(arn: str) -> str:
     if '/' in arn:
         return arn.split('/')[-1].split(':')[0]
     return arn
+
+
+def load_instance_details(
+    conn: Neo4jConnection,
+    instance_id: str
+) -> Dict[str, Any]:
+    """Load detailed instance information from Cartography Neo4j.
+
+    Fetches comprehensive instance data including:
+    - VPC and subnet information
+    - Security groups
+    - Instance profile and IAM role
+    - Tags
+    - Key pair
+
+    Args:
+        conn: Active Neo4j connection
+        instance_id: EC2 instance ID
+
+    Returns:
+        Dict with instance details (vpc, subnet, security_groups, instance_profile, tags, etc.)
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    # Query for instance with related resources
+    query = """
+    MATCH (i:EC2Instance {instanceid: $instance_id})
+    OPTIONAL MATCH (i)-[:PART_OF_SUBNET]->(s:EC2Subnet)
+    OPTIONAL MATCH (s)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    OPTIONAL MATCH (i)-[:MEMBER_OF_EC2_SECURITY_GROUP]->(sg:EC2SecurityGroup)
+    OPTIONAL MATCH (i)-[:INSTANCE_PROFILE]->(ip:AWSInstanceProfile)
+    OPTIONAL MATCH (ip)-[:ASSOCIATED_WITH]->(r:AWSRole)
+    OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag)
+    OPTIONAL MATCH (i)-[:SSH_LOGIN_TO]->(k:EC2KeyPair)
+    RETURN i.instanceid as instance_id,
+           i.instancetype as instance_type,
+           i.state as state,
+           i.architecture as architecture,
+           i.privateipaddress as private_ip,
+           i.publicdnsname as public_dns,
+           i.availabilityzone as availability_zone,
+           i.imageid as image_id,
+           i.launchtime as launch_time,
+           s.subnet_id as subnet_id,
+           s.cidr_block as subnet_cidr,
+           s.availability_zone as subnet_az,
+           v.vpcid as vpc_id,
+           v.primary_cidr_block as vpc_cidr,
+           v.is_default as vpc_is_default,
+           collect(DISTINCT sg.groupid) as sg_ids,
+           collect(DISTINCT sg.name) as sg_names,
+           collect(DISTINCT sg.description) as sg_descriptions,
+           ip.instance_profile_name as instance_profile_name,
+           ip.arn as instance_profile_arn,
+           r.name as iam_role_name,
+           collect(DISTINCT {key: t.key, value: t.value}) as tags,
+           k.keyname as key_pair_name
+    """
+
+    result = conn.run_query(query, {"instance_id": instance_id})
+    if not result:
+        return {}
+
+    record = result[0]
+
+    # Build security groups list
+    security_groups = []
+    sg_ids = record.get('sg_ids', [])
+    sg_names = record.get('sg_names', [])
+    sg_descriptions = record.get('sg_descriptions', [])
+
+    for i, sg_id in enumerate(sg_ids):
+        security_groups.append({
+            'group_id': sg_id,
+            'name': sg_names[i] if i < len(sg_names) else sg_id,
+            'description': sg_descriptions[i] if i < len(sg_descriptions) else ''
+        })
+
+    return {
+        'instance_id': record.get('instance_id'),
+        'instance_type': record.get('instance_type'),
+        'state': record.get('state'),
+        'architecture': record.get('architecture'),
+        'private_ip': record.get('private_ip'),
+        'public_dns': record.get('public_dns'),
+        'availability_zone': record.get('availability_zone'),
+        'image_id': record.get('image_id'),
+        'launch_time': record.get('launch_time'),
+        'subnet_id': record.get('subnet_id'),
+        'subnet_cidr': record.get('subnet_cidr'),
+        'subnet_az': record.get('subnet_az'),
+        'vpc_id': record.get('vpc_id'),
+        'vpc_cidr': record.get('vpc_cidr'),
+        'vpc_is_default': record.get('vpc_is_default', False),
+        'security_groups': security_groups,
+        'instance_profile_name': record.get('instance_profile_name'),
+        'instance_profile_arn': record.get('instance_profile_arn'),
+        'iam_role_name': record.get('iam_role_name'),
+        'tags': record.get('tags', []),
+        'key_pair_name': record.get('key_pair_name'),
+    }

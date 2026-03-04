@@ -3,7 +3,7 @@
 Organization diagram generators for PlantUML and Mermaid.
 """
 
-from cartocloud.builders.plantuml import DiagramBuilder, DiagramRenderer
+from cartocloud.builders.plantuml import DiagramBuilder, DiagramRenderer, DEPENDENCY
 from cartocloud.builders.plantuml.stdlib.awslib20 import (
     Organizations, OrganizationsAccount, OrganizationsManagementAccount,
 )
@@ -15,6 +15,7 @@ def generate_organization_plantuml(org: AWSOrganization) -> str:
     """Generate PlantUML organization hierarchy diagram using DiagramBuilder.
 
     Shows the master account and all tenant accounts in a tree structure.
+    If a master account exists, explicit links are drawn from master to each tenant.
 
     Args:
         org: AWSOrganization with master and tenant accounts
@@ -31,6 +32,8 @@ def generate_organization_plantuml(org: AWSOrganization) -> str:
         label=f"Organization\\n{org.id}"
     )
 
+    master_account = None
+
     # Add master account
     if org.master_account_id:
         master = _find_account_by_id(org, org.master_account_id)
@@ -42,6 +45,9 @@ def generate_organization_plantuml(org: AWSOrganization) -> str:
         )
         org_container.add_child(master_account)
 
+    # Track tenant accounts for linking
+    tenant_accounts = []
+
     # Add tenant accounts
     for account in org.accounts:
         if not account.is_master and account.status == "ACTIVE":
@@ -52,8 +58,15 @@ def generate_organization_plantuml(org: AWSOrganization) -> str:
                 label=account_label
             )
             org_container.add_child(tenant_account)
+            tenant_accounts.append(tenant_account)
 
     builder.add(org_container)
+
+    # Add explicit links from master to each tenant
+    if master_account:
+        for tenant in tenant_accounts:
+            builder.link(master_account, tenant, DEPENDENCY)
+
     renderer = DiagramRenderer()
     return renderer.render(builder.build())
 

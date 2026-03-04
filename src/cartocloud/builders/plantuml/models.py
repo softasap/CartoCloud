@@ -118,3 +118,29 @@ class StdLibObject(PlantUMLObject):
         if self.include_path:
             includes.add(self.include_path)
         return includes
+
+
+@dataclass
+class Note(PlantUMLObject):
+    """A PlantUML note for adding text annotations to diagrams.
+
+    Notes are rendered as standalone PlantUML notes and can be linked to
+    other objects using dashed lines.
+
+    Example:
+        note = Note(alias="note1", label="Important information")
+        builder.add(note)
+        builder.link(some_object, note, DOTTED)
+    """
+
+    include_path: IncludePath | None = None  # Notes don't have includes
+
+    def render(self, indent: int = 0) -> str:
+        """Render the note as PlantUML text.
+
+        Returns:
+            PlantUML note definition: note "text" as alias
+        """
+        # Handle multi-line notes by escaping newlines
+        label_escaped = self.label.replace("\n", "\\n")
+        return f'note "{label_escaped}" as {self.alias}'

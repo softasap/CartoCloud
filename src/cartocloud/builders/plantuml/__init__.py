@@ -23,6 +23,7 @@ from cartocloud.builders.plantuml.models import (
     DiagramText,
     IncludePath,
     LibraryName,
+    Note,
     ObjectDefinition,
     ObjectName,
     ParseError,
@@ -49,6 +50,7 @@ __all__ = [
     "PlantUMLObject",
     "ScanResult",
     "StdLibObject",
+    "Note",
     "ParseError",
     # Type aliases (models)
     "DiagramText",

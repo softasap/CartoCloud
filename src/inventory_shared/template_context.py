@@ -618,26 +618,34 @@ def render_instances_page(account_dir: Path, output_dir: Path,
 
 def render_instance_diagrams(account_dir: Path, output_dir: Path,
                              region: str = "us-east-1",
-                             diagram_format: str = "both") -> None:
+                             diagram_format: str = "both",
+                             neo4j_uri: str = "bolt://localhost:7687") -> None:
     """Render instance connectivity diagrams (PlantUML and Mermaid).
 
     Generates per-instance diagrams showing:
     - VPC and subnet placement
     - Security group attachments
-    - Load balancer associations (if any)
+    - Instance profile and IAM role
+    - Tags
+    - Key pair
 
     Args:
         account_dir: Path to account-data/{account}/ directory
         output_dir: Base output directory for generated docs
         region: AWS region
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
+        neo4j_uri: Neo4j connection URI for enriched data
     """
     from .cloudmapper_loader import load_instances, load_vpcs, load_subnets, load_security_groups
+    from .cartography_loader import connect_to_neo4j, load_instance_details
 
     instances_dict = load_instances(account_dir, region)
     vpcs_dict = load_vpcs(account_dir, region)
     subnets_dict = load_subnets(account_dir, region)
     security_groups_dict = load_security_groups(account_dir, region)
+
+    # Try to connect to Neo4j for enriched data
+    neo4j_conn = connect_to_neo4j(neo4j_uri)
 
     for instance in instances_dict.values():
         instance_dir = output_dir / 'instances' / instance.instance_id
@@ -649,12 +657,18 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
         instance_sgs = [security_groups_dict.get(sg_id) for sg_id in instance.security_groups if sg_id in security_groups_dict]
         instance_sgs = [sg for sg in instance_sgs if sg is not None]
 
+        # Load Neo4j details if connection available
+        neo4j_details = {}
+        if neo4j_conn:
+            neo4j_details = load_instance_details(neo4j_conn, instance.instance_id)
+
         # Build instance dict for diagram generation
         instance_dict = {
             'instance': instance,
             'vpc': vpc,
             'subnet': subnet,
             'security_groups': instance_sgs,
+            'neo4j_details': neo4j_details,
         }
 
         if diagram_format in ('plantuml', 'both'):
@@ -664,6 +678,10 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
         if diagram_format in ('mermaid', 'both'):
             mermaid = generate_instance_mermaid(instance_dict)
             (instance_dir / 'diagram.mmd').write_text(mermaid)
+
+    # Close Neo4j connection if we made one
+    if neo4j_conn:
+        neo4j_conn.close()
 
 
 # =============================================================================

@@ -129,9 +129,6 @@ src/
 ```bash
 # Install dependencies (using poetry)
 poetry install
-
-# Or using pip
-pip install jinja2
 ```
 
 ### Running Tests

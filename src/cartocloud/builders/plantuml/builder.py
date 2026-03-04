@@ -177,8 +177,17 @@ class DiagramBuilder:
         Raises:
             ValueError: If any link references non-existent objects
         """
-        # Collect all object aliases
-        object_aliases = {obj.alias for obj in self.root_objects}
+        # Collect all object aliases (including children recursively)
+        object_aliases: set[str] = set()
+
+        def collect_aliases(obj: PlantUMLObject) -> None:
+            """Recursively collect aliases from an object and its children."""
+            object_aliases.add(obj.alias)
+            for child in obj.children:
+                collect_aliases(child)
+
+        for obj in self.root_objects:
+            collect_aliases(obj)
 
         # Validate all link references exist
         missing_refs: set[str] = set()
