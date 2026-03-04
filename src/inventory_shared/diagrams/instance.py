@@ -10,6 +10,7 @@ from cartocloud.builders.plantuml import (
 )
 from cartocloud.builders.plantuml.stdlib.awslib20 import (
     VPCGroup, EC2Instance as EC2, SecurityGroupGroup,
+    PublicSubnetGroup, PrivateSubnetGroup,
 )
 from cartocloud.builders.plantuml.links import Link
 
@@ -17,12 +18,12 @@ from cartocloud.builders.plantuml.links import Link
 def generate_instance_plantuml(instance_dict: Dict[str, Any]) -> str:
     """Generate PlantUML instance connectivity diagram using DiagramBuilder.
 
-    Shows VPC, subnet, instance, security groups, instance profile, and tags.
+    Shows VPC, subnet (as container), instance, security groups, instance profile, and tags.
 
     Args:
         instance_dict: Dictionary with 'instance', 'vpc', 'subnet', 'security_groups',
                       'neo4j_details' (optional, with subnet, vpc, instance_profile,
-                      iam_role, tags, key_pair_name, private_ip)
+                      iam_role, tags, key_pair_name, private_ip, map_public_ip_on_launch)
 
     Returns:
         PlantUML diagram string
@@ -37,6 +38,21 @@ def generate_instance_plantuml(instance_dict: Dict[str, Any]) -> str:
     vpc_id = vpc.vpc_id if vpc else neo4j_details.get('vpc_id')
     vpc_cidr = vpc.cidr_block if vpc else neo4j_details.get('vpc_cidr')
     vpc_name = vpc.name if vpc and vpc.name else vpc_id
+
+    # Get subnet ID and determine if public/private
+    subnet_id = None
+    subnet_name = None
+    is_public_subnet = False
+
+    if subnet:
+        subnet_id = subnet.subnet_id
+        is_public_subnet = subnet.map_public_ip_on_launch
+        # Prefer subnet name from object, fall back to neo4j_details
+        subnet_name = subnet.name if hasattr(subnet, 'name') else neo4j_details.get('subnet_name')
+    elif neo4j_details.get('subnet_id'):
+        subnet_id = neo4j_details.get('subnet_id')
+        is_public_subnet = neo4j_details.get('map_public_ip_on_launch', False)
+        subnet_name = neo4j_details.get('subnet_name')
 
     if not vpc_id:
         # Minimal diagram if VPC not found
@@ -54,32 +70,45 @@ def generate_instance_plantuml(instance_dict: Dict[str, Any]) -> str:
 
     vpc_group = VPCGroup(
         alias=f"vpc_{vpc_safe_id}",
-        label=f"{vpc_name}\\n{vpc_cidr}"
+        label=f"{vpc_name} {vpc_cidr}"
     )
 
-    # Build instance label with enhanced info from Neo4j
+    # Build instance label
     instance_safe_id = _safe_id(instance.instance_id)
-    instance_label_parts = [
-        instance.instance_id,
-        instance.instance_type,
-        instance.state
-    ]
+    instance_label = f"{instance.instance_id}\\n{instance.instance_type}\\n{instance.state}"
 
-    # Add subnet info to label if available
-    subnet_cidr = None
-    if subnet and subnet.cidr_block:
-        subnet_cidr = subnet.cidr_block
-    elif neo4j_details.get('subnet_cidr'):
-        subnet_cidr = neo4j_details['subnet_cidr']
-
-    if subnet_cidr:
-        instance_label_parts.append(f"Subnet: {subnet_cidr}")
-
-    instance_label = "\\n".join(instance_label_parts)
+    # Create EC2 instance
     ec2 = EC2(alias=f"i_{instance_safe_id}", label=instance_label)
-    vpc_group.add_child(ec2)
 
-    # Add security groups
+    # Add subnet container with instance inside
+    if subnet_id:
+        # Use actual subnet ID for alias (replace - with _)
+        subnet_alias = _safe_id(subnet_id)
+
+        # Build label: "Public/Private Subnet <name>" or "Public/Private Subnet <subnet_id>"
+        subnet_type = "Public Subnet" if is_public_subnet else "Private Subnet"
+        display_name = subnet_name if subnet_name else subnet_id
+        subnet_label = f"{subnet_type} {display_name}"
+
+        if is_public_subnet:
+            subnet_group = PublicSubnetGroup(
+                alias=subnet_alias,
+                label=subnet_label
+            )
+        else:
+            subnet_group = PrivateSubnetGroup(
+                alias=subnet_alias,
+                label=subnet_label
+            )
+
+        subnet_group.add_child(ec2)
+        vpc_group.add_child(subnet_group)
+    else:
+        # No subnet info, add instance directly to VPC
+        vpc_group.add_child(ec2)
+
+    # Add security groups at VPC level (not inside subnet)
+    sg_refs = []
     for sg in security_groups:
         sg_safe_id = _safe_id(sg.group_id)
         sg_label = f"{sg.group_name}\\n{sg.group_id}"
@@ -88,8 +117,14 @@ def generate_instance_plantuml(instance_dict: Dict[str, Any]) -> str:
             label=sg_label
         )
         vpc_group.add_child(sg_group)
+        sg_refs.append(sg_group)
 
     builder.add(vpc_group)
+
+    # Add links from instance to security groups
+    for sg_ref in sg_refs:
+        spec = LinkSpec(line_kind="solid", head_kind="arrow")
+        builder.link(ec2, sg_ref, spec)
 
     # Add note with IAM role, key pair, private IP if available
     note_parts = []
@@ -97,9 +132,6 @@ def generate_instance_plantuml(instance_dict: Dict[str, Any]) -> str:
         note_parts.append(f"IAM Role: {neo4j_details['iam_role_name']}")
     elif neo4j_details.get('instance_profile_name'):
         note_parts.append(f"Instance Profile: {neo4j_details['instance_profile_name']}")
-
-    if neo4j_details.get('key_pair_name'):
-        note_parts.append(f"Key Pair: {neo4j_details['key_pair_name']}")
 
     if neo4j_details.get('private_ip'):
         note_parts.append(f"Private IP: {neo4j_details['private_ip']}")

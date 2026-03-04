@@ -388,6 +388,7 @@ def load_instance_details(
     OPTIONAL MATCH (ip)-[:ASSOCIATED_WITH]->(r:AWSRole)
     OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag)
     OPTIONAL MATCH (i)-[:SSH_LOGIN_TO]->(k:EC2KeyPair)
+    OPTIONAL MATCH (s)-[:TAGGED]->(st:AWSTag)
     RETURN i.instanceid as instance_id,
            i.instancetype as instance_type,
            i.state as state,
@@ -400,6 +401,9 @@ def load_instance_details(
            s.subnet_id as subnet_id,
            s.cidr_block as subnet_cidr,
            s.availability_zone as subnet_az,
+           s.map_public_ip_on_launch as map_public_ip_on_launch,
+           s.name as subnet_name,
+           collect(DISTINCT {key: st.key, value: st.value}) as subnet_tags,
            v.vpcid as vpc_id,
            v.primary_cidr_block as vpc_cidr,
            v.is_default as vpc_is_default,
@@ -432,6 +436,15 @@ def load_instance_details(
             'description': sg_descriptions[i] if i < len(sg_descriptions) else ''
         })
 
+    # Extract subnet name from tags (look for "Name" tag)
+    subnet_name = record.get('subnet_name')  # Use name field from Neo4j if available
+    if not subnet_name:
+        subnet_tags = record.get('subnet_tags', [])
+        for tag in subnet_tags:
+            if tag.get('key') == 'Name':
+                subnet_name = tag.get('value')
+                break
+
     return {
         'instance_id': record.get('instance_id'),
         'instance_type': record.get('instance_type'),
@@ -445,6 +458,8 @@ def load_instance_details(
         'subnet_id': record.get('subnet_id'),
         'subnet_cidr': record.get('subnet_cidr'),
         'subnet_az': record.get('subnet_az'),
+        'subnet_name': subnet_name,
+        'map_public_ip_on_launch': record.get('map_public_ip_on_launch', False),
         'vpc_id': record.get('vpc_id'),
         'vpc_cidr': record.get('vpc_cidr'),
         'vpc_is_default': record.get('vpc_is_default', False),

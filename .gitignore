@@ -69,3 +69,4 @@ Thumbs.db
 account-data/
 config.json
 inventory_documentation/
+src/cartocloud/builders/plantuml/test_output/
