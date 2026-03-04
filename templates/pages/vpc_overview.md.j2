@@ -1,0 +1,162 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("VPC Overview: " + vpc_name, account_name) }}
+
+**VPC ID**: `{{ vpc_id }}`
+**CIDR Block**: `{{ vpc_cidr | default('N/A') }}`
+{% if region -%}
+**Region**: `{{ region }}`
+{% endif -%}
+{% if is_default -%}
+**Default VPC**: Yes
+{% endif %}
+
+---
+
+## Diagrams
+
+### PlantUML
+
+VPC overview diagram:
+[![PlantUML](vpc_overview_{{ vpc_id }}.svg)](vpc_overview_{{ vpc_id }}.puml)
+
+### Mermaid
+
+Alternative Mermaid diagram:
+[![Mermaid](vpc_overview_{{ vpc_id }}_mmd.svg)](vpc_overview_{{ vpc_id }}.mmd)
+
+---
+
+## Resource Summary
+
+| Resource Type | Count |
+|---------------|-------|
+| **Subnets** | {{ subnets | length }} |
+| **EC2 Instances** | {{ total_instances | default(0) }} |
+| **RDS Instances** | {{ total_rds | default(0) }} |
+| **Load Balancers** | {{ total_lb | default(0) }} |
+| **Internet Gateways** | {{ internet_gateways | length }} |
+| **NAT Gateways** | {{ nat_gateways | length }} |
+| **EKS Clusters** | {{ eks_clusters | length }} |
+| **ECS Clusters** | {{ ecs_clusters | length }} |
+
+---
+
+## Subnets
+
+| Subnet | Type | CIDR | AZ | Instances | RDS | LBs |
+|--------|------|------|-----|-----------|-----|-----|
+{% for subnet_id, subnet in subnets.items() -%}
+{%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
+{%- set inst_count = subnet.instances | length -%}
+{%- set rds_count = subnet.rds | length -%}
+{%- set lb_count = subnet.load_balancers | length -%}
+{%- set subnet_type = "Public" if subnet.map_public_ip_on_launch else "Private" -%}
+| `{{ subnet_name }}` | {{ subnet_type }} | {{ subnet.cidr | default('N/A') }} | {{ subnet.az | default('N/A') }} | {{ inst_count }} | {{ rds_count }} | {{ lb_count }} |
+{% endfor %}
+
+---
+
+## VPC-Level Resources
+
+{% if internet_gateways -%}
+### Internet Gateways
+
+{% for igw in internet_gateways -%}
+- `{{ igw.igw_id }}`
+{% endfor %}
+
+{% endif -%}
+
+{% if nat_gateways -%}
+### NAT Gateways
+
+{% for nat in nat_gateways -%}
+- `{{ nat.nat_gateway_id }}` in subnet `{{ nat.subnet_id | default('N/A') }}`
+{% endfor %}
+
+{% endif -%}
+
+{% if eks_clusters -%}
+### EKS Clusters
+
+{% for cluster in eks_clusters -%}
+- **{{ cluster.name }}** - `{{ cluster.arn | default('N/A') }}`
+{% endfor %}
+
+{% endif -%}
+
+{% if ecs_clusters -%}
+### ECS Clusters
+
+{% for cluster in ecs_clusters -%}
+- **{{ cluster.name }}** - `{{ cluster.arn | default('N/A') }}`
+{% endfor %}
+
+{% endif %}
+
+---
+
+## EC2 Instances
+
+{% if total_instances and total_instances > 0 -%}
+
+| Instance ID | Type | State | Subnet |
+|-------------|------|-------|--------|
+{% for subnet_id, subnet in subnets.items() -%}
+{%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
+{% for inst in subnet.instances -%}
+| `{{ inst.id }}` | {{ inst.type }} | {{ inst.state }} | `{{ subnet_name }}` |
+{% endfor -%}
+{% endfor %}
+
+{% else -%}
+
+No EC2 instances found in this VPC.
+
+{% endif %}
+
+---
+
+## RDS Instances
+
+{% if total_rds and total_rds > 0 -%}
+
+| DB Identifier | Engine | Instance Class | AZ | Subnet |
+|---------------|--------|----------------|-----|--------|
+{% for subnet_id, subnet in subnets.items() -%}
+{%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
+{% for rds in subnet.rds -%}
+| `{{ rds.db_instance_identifier }}` | {{ rds.engine }} | {{ rds.instance_class }} | {{ rds.az | default('N/A') }} | `{{ subnet_name }}` |
+{% endfor -%}
+{% endfor %}
+
+{% else -%}
+
+No RDS instances found in this VPC.
+
+{% endif %}
+
+---
+
+## Load Balancers
+
+{% if total_lb and total_lb > 0 -%}
+
+| Name | Type | Scheme | Subnet |
+|------|------|--------|--------|
+{% for subnet_id, subnet in subnets.items() -%}
+{%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
+{% for lb in subnet.load_balancers -%}
+| `{{ lb.name }}` | {{ lb.type }} | {{ lb.scheme }} | `{{ subnet_name }}` |
+{% endfor -%}
+{% endfor %}
+
+{% else -%}
+
+No Load Balancers found in this VPC.
+
+{% endif %}
+
+---
+
+{{ layout.page_footer() }}

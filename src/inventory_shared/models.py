@@ -206,6 +206,30 @@ class VPCContext:
     rds_databases: Dict[str, RDSDatabase] = field(default_factory=dict)
     elasticache_clusters: Dict[str, ElastiCacheCluster] = field(default_factory=dict)
 
+
+@dataclass
+class VPCOverview:
+    """VPC overview with all resources organized by subnet.
+
+    Used for generating comprehensive VPC overview diagrams.
+    Resources are organized hierarchically: VPC > Subnet > Resources.
+    """
+    vpc_id: str
+    vpc_name: str
+    vpc_cidr: str
+    region: str
+    is_default: bool = False
+
+    # Resources organized by subnet ID
+    # Each subnet dict contains: instances, rds, elasticache, load_balancers
+    subnets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    # VPC-level resources (not subnet-specific)
+    internet_gateways: List[Dict[str, str]] = field(default_factory=list)
+    nat_gateways: List[Dict[str, str]] = field(default_factory=list)
+    eks_clusters: List[Dict[str, str]] = field(default_factory=list)
+    ecs_clusters: List[Dict[str, str]] = field(default_factory=list)
+
     @property
     def name(self) -> str:
         return self.vpc.name or self.vpc.vpc_id

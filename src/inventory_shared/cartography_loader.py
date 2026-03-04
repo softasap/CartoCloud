@@ -470,3 +470,230 @@ def load_instance_details(
         'tags': record.get('tags', []),
         'key_pair_name': record.get('key_pair_name'),
     }
+
+
+def load_vpc_overview_data(
+    conn: Neo4jConnection
+) -> Dict[str, Dict[str, Any]]:
+    """Load VPC overview data from Cartography Neo4j.
+
+    Fetches all resources for VPCs that have at least one EC2 instance.
+    Organizes resources by VPC and subnet for diagram generation.
+
+    Args:
+        conn: Active Neo4j connection
+
+    Returns:
+        Dict mapping vpc_id to VPC overview data with:
+        - vpc_id, vpc_name, vpc_cidr, region, is_default
+        - subnets: dict of subnet_id -> {instances, rds, elasticache, load_balancers}
+        - internet_gateways: list of {igw_id}
+        - nat_gateways: list of {nat_gateway_id, subnet_id}
+        - eks_clusters: list of {name, arn}
+        - ecs_clusters: list of {name, arn}
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    result: Dict[str, Dict[str, Any]] = {}
+
+    # First, find all VPCs that have at least one EC2 instance
+    vpc_query = """
+    MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    RETURN DISTINCT
+        v.vpcid as vpc_id,
+        v.primary_cidr_block as vpc_cidr,
+        v.region as region,
+        v.is_default as is_default
+    """
+
+    vpc_results = conn.run_query(vpc_query)
+
+    for vpc_record in vpc_results:
+        vpc_id = vpc_record.get('vpc_id')
+        if not vpc_id:
+            continue
+
+        # Initialize VPC overview
+        result[vpc_id] = {
+            'vpc_id': vpc_id,
+            'vpc_name': vpc_id,  # Will be updated from tags if available
+            'vpc_cidr': vpc_record.get('vpc_cidr') or '',
+            'region': vpc_record.get('region') or '',
+            'is_default': vpc_record.get('is_default', False),
+            'subnets': {},
+            'internet_gateways': [],
+            'nat_gateways': [],
+            'eks_clusters': [],
+            'ecs_clusters': [],
+        }
+
+    # Load subnet details with instances
+    subnet_query = """
+    MATCH (s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    OPTIONAL MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s)
+    RETURN
+        v.vpcid as vpc_id,
+        s.subnet_id as subnet_id,
+        s.cidr_block as cidr,
+        s.availability_zone as az,
+        s.map_public_ip_on_launch as map_public_ip,
+        s.name as subnet_name,
+        collect(DISTINCT {id: i.instanceid, type: i.instancetype, state: i.state}) as instances
+    """
+
+    vpc_ids = list(result.keys())
+    subnet_results = conn.run_query(subnet_query, {"vpc_ids": vpc_ids})
+
+    for record in subnet_results:
+        vpc_id = record.get('vpc_id')
+        subnet_id = record.get('subnet_id')
+        if not vpc_id or not subnet_id:
+            continue
+
+        # Get subnet name from tags
+        subnet_name = record.get('subnet_name')
+
+        result[vpc_id]['subnets'][subnet_id] = {
+            'subnet_id': subnet_id,
+            'cidr': record.get('cidr') or '',
+            'az': record.get('az') or '',
+            'map_public_ip_on_launch': record.get('map_public_ip', False),
+            'subnet_name': subnet_name,
+            'instances': [i for i in record.get('instances', []) if i.get('id')],
+            'rds': [],
+            'elasticache': [],
+            'load_balancers': [],
+        }
+
+    # Load RDS instances (via DBSubnetGroup -> EC2Subnet)
+    rds_query = """
+    MATCH (r:RDSInstance)-[:MEMBER_OF_DB_SUBNET_GROUP]->(dsg:DBSubnetGroup)-[:RESOURCE]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN
+        v.vpcid as vpc_id,
+        s.subnet_id as subnet_id,
+        r.db_instance_identifier as db_id,
+        r.engine as engine,
+        r.db_instance_class as instance_class,
+        r.availability_zone as az
+    """
+
+    rds_results = conn.run_query(rds_query, {"vpc_ids": vpc_ids})
+
+    for record in rds_results:
+        vpc_id = record.get('vpc_id')
+        subnet_id = record.get('subnet_id')
+        if vpc_id in result and subnet_id in result[vpc_id]['subnets']:
+            result[vpc_id]['subnets'][subnet_id]['rds'].append({
+                'db_instance_identifier': record.get('db_id'),
+                'engine': record.get('engine'),
+                'instance_class': record.get('instance_class'),
+                'az': record.get('az'),
+            })
+
+    # Load Load Balancers (connected via SUBNET relationship)
+    lb_query = """
+    MATCH (lb:LoadBalancerV2)-[:SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN
+        v.vpcid as vpc_id,
+        s.subnet_id as subnet_id,
+        lb.name as name,
+        lb.dnsname as dns_name,
+        lb.type as lb_type,
+        lb.scheme as scheme,
+        lb.arn as arn
+    UNION
+    MATCH (lb:LoadBalancer)-[:SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN
+        v.vpcid as vpc_id,
+        s.subnet_id as subnet_id,
+        lb.load_balancer_name as name,
+        lb.dns_name as dns_name,
+        'classic' as lb_type,
+        'internet-facing' as scheme,
+        lb.arn as arn
+    """
+
+    lb_results = conn.run_query(lb_query, {"vpc_ids": vpc_ids})
+
+    for record in lb_results:
+        vpc_id = record.get('vpc_id')
+        subnet_id = record.get('subnet_id')
+        if vpc_id in result and subnet_id in result[vpc_id]['subnets']:
+            result[vpc_id]['subnets'][subnet_id]['load_balancers'].append({
+                'name': record.get('name'),
+                'dns_name': record.get('dns_name'),
+                'type': record.get('lb_type'),
+                'scheme': record.get('scheme'),
+                'arn': record.get('arn'),
+            })
+
+    # Load Internet Gateways
+    igw_query = """
+    MATCH (ig:AWSInternetGateway)-[:ATTACHED_TO]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN v.vpcid as vpc_id, ig.id as igw_id
+    """
+
+    igw_results = conn.run_query(igw_query, {"vpc_ids": vpc_ids})
+
+    for record in igw_results:
+        vpc_id = record.get('vpc_id')
+        igw_id = record.get('igw_id')
+        if vpc_id in result and igw_id:
+            result[vpc_id]['internet_gateways'].append({'igw_id': igw_id})
+
+    # Load EKS clusters
+    eks_query = """
+    MATCH (eks:EKSCluster)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN v.vpcid as vpc_id, eks.name as name, eks.arn as arn
+    """
+
+    eks_results = conn.run_query(eks_query, {"vpc_ids": vpc_ids})
+
+    for record in eks_results:
+        vpc_id = record.get('vpc_id')
+        if vpc_id in result:
+            result[vpc_id]['eks_clusters'].append({
+                'name': record.get('name'),
+                'arn': record.get('arn'),
+            })
+
+    # Load ECS clusters
+    ecs_query = """
+    MATCH (ecs:ECSCluster)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    WHERE v.vpcid IN $vpc_ids
+    RETURN v.vpcid as vpc_id, ecs.name as name, ecs.arn as arn
+    """
+
+    ecs_results = conn.run_query(ecs_query, {"vpc_ids": vpc_ids})
+
+    for record in ecs_results:
+        vpc_id = record.get('vpc_id')
+        if vpc_id in result:
+            result[vpc_id]['ecs_clusters'].append({
+                'name': record.get('name'),
+                'arn': record.get('arn'),
+            })
+
+    # Load VPC name from tags
+    vpc_name_query = """
+    MATCH (v:AWSVpc)-[:TAGGED]->(t:AWSTag)
+    WHERE v.vpcid IN $vpc_ids AND t.key = 'Name'
+    RETURN v.vpcid as vpc_id, t.value as name
+    """
+
+    vpc_name_results = conn.run_query(vpc_name_query, {"vpc_ids": vpc_ids})
+
+    for record in vpc_name_results:
+        vpc_id = record.get('vpc_id')
+        name = record.get('name')
+        if vpc_id in result and name:
+            result[vpc_id]['vpc_name'] = name
+
+    return result

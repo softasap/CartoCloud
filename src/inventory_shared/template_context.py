@@ -40,6 +40,7 @@ from .diagrams import (
     generate_instance_plantuml,
     generate_instance_mermaid,
 )
+from .diagrams.vpc import generate_vpc_overview_plantuml, generate_vpc_overview_mermaid
 
 
 # =============================================================================
@@ -682,6 +683,151 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
     # Close Neo4j connection if we made one
     if neo4j_conn:
         neo4j_conn.close()
+
+
+# =============================================================================
+# VPC OVERVIEW DOCUMENTATION
+# =============================================================================
+
+def build_vpc_overview_context(
+    account_dir: Path,
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> Dict[str, Any]:
+    """Build template context for VPC overview pages.
+
+    Loads VPCs with at least one EC2 instance from all regions,
+    enriched with Neo4j data.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        neo4j_uri: Neo4j connection URI
+
+    Returns:
+        Context dict with vpcs_overview list of VPC overview data
+    """
+    from .cloudmapper_loader import load_vpcs
+    from .cartography_loader import connect_to_neo4j, load_vpc_overview_data
+
+    # Get all regions with data
+    regions = []
+    for item in account_dir.iterdir():
+        if item.is_dir() and not item.name.startswith('.'):
+            regions.append(item.name)
+
+    # Try to connect to Neo4j for enriched data
+    neo4j_conn = connect_to_neo4j(neo4j_uri)
+
+    if neo4j_conn:
+        # Load all VPC overview data from Neo4j (already includes all regions)
+        all_vpcs_data = load_vpc_overview_data(neo4j_conn)
+        neo4j_conn.close()
+
+        return {
+            'vpcs_overview': list(all_vpcs_data.values()),
+            'neo4j_connected': True,
+        }
+    else:
+        # Fallback: load from CloudMapper (limited data)
+        all_vpcs_data = {}
+        for region in regions:
+            vpcs_dict = load_vpcs(account_dir, region)
+            for vpc_id, vpc in vpcs_dict.items():
+                if vpc_id not in all_vpcs_data:
+                    all_vpcs_data[vpc_id] = {
+                        'vpc_id': vpc_id,
+                        'vpc_name': vpc.name or vpc_id,
+                        'vpc_cidr': vpc.cidr_block or '',
+                        'region': region,
+                        'is_default': vpc.is_default,
+                        'subnets': {},
+                        'internet_gateways': [],
+                        'nat_gateways': [],
+                        'eks_clusters': [],
+                        'ecs_clusters': [],
+                    }
+
+        return {
+            'vpcs_overview': list(all_vpcs_data.values()),
+            'neo4j_connected': False,
+        }
+
+
+def render_vpc_overview_pages(
+    account_dir: Path,
+    output_dir: Path,
+    account_name: str,
+    diagram_format: str = "both",
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> None:
+    """Render VPC overview pages and diagrams.
+
+    Generates one page per VPC with comprehensive resource overview.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        account_name: AWS account name
+        diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
+        neo4j_uri: Neo4j connection URI
+    """
+    context = build_vpc_overview_context(account_dir, neo4j_uri)
+    vpcs_data = context.get('vpcs_overview', [])
+    neo4j_connected = context.get('neo4j_connected', False)
+
+    for vpc_data in vpcs_data:
+        vpc_id = vpc_data['vpc_id']
+        vpc_name = vpc_data.get('vpc_name', vpc_id)
+
+        # Create VPC output directory: output_dir/account_name/vpc_overview/vpc_id
+        vpc_dir = output_dir / account_name / 'vpc_overview' / vpc_id
+        vpc_dir.mkdir(parents=True, exist_ok=True)
+
+        # Pre-calculate resource counts
+        subnets_data = vpc_data.get('subnets', {})
+        total_instances = sum(len(s.get('instances', [])) for s in subnets_data.values())
+        total_rds = sum(len(s.get('rds', [])) for s in subnets_data.values())
+        total_lb = sum(len(s.get('load_balancers', [])) for s in subnets_data.values())
+
+        # Render markdown page
+        page_context = {
+            'account_name': account_name,
+            'vpc_id': vpc_id,
+            'vpc_name': vpc_name,
+            'vpc_cidr': vpc_data.get('vpc_cidr', ''),
+            'region': vpc_data.get('region', ''),
+            'is_default': vpc_data.get('is_default', False),
+            'subnets': vpc_data.get('subnets', {}),
+            'internet_gateways': vpc_data.get('internet_gateways', []),
+            'nat_gateways': vpc_data.get('nat_gateways', []),
+            'eks_clusters': vpc_data.get('eks_clusters', []),
+            'ecs_clusters': vpc_data.get('ecs_clusters', []),
+            'total_instances': total_instances,
+            'total_rds': total_rds,
+            'total_lb': total_lb,
+            'generation_time': __import__('datetime').datetime.now().isoformat(),
+        }
+
+        render_template_to_file(
+            'pages/vpc_overview.md.j2',
+            page_context,
+            vpc_dir / 'index.md'
+        )
+
+        # Generate PlantUML diagram
+        if diagram_format in ('plantuml', 'both'):
+            plantuml = generate_vpc_overview_plantuml(vpc_data)
+            plantuml_path = vpc_dir / f'vpc_overview_{vpc_id}.puml'
+            with open(plantuml_path, 'w') as f:
+                f.write(plantuml)
+            logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+
+        # Generate Mermaid diagram
+        if diagram_format in ('mermaid', 'both'):
+            mermaid = generate_vpc_overview_mermaid(vpc_data)
+            mermaid_path = vpc_dir / f'vpc_overview_{vpc_id}.mmd'
+            with open(mermaid_path, 'w') as f:
+                f.write(mermaid)
+            logger.info(f"Generated Mermaid diagram: {mermaid_path}")
 
 
 # =============================================================================

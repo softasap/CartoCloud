@@ -24,6 +24,7 @@ from inventory_shared.markdown_writer import (
     write_instance_documentation, write_ecs_documentation,
     write_eks_documentation
 )
+from inventory_shared.template_context import render_vpc_overview_pages
 
 # Configure logging
 logging.basicConfig(
@@ -71,7 +72,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['instances', 'ecs', 'eks', 'all'],
+        choices=['instances', 'ecs', 'eks', 'vpc_overview', 'all'],
         default='all',
         help='Resource type to generate diagrams for (default: all)'
     )
@@ -237,6 +238,11 @@ def main():
             else:
                 logger.info("No EKS clusters found in this region")
 
+        # VPC overview - processes all regions at once after region loop
+        if resource_type == 'vpc_overview':
+            # Skip per-region processing, handle after all regions
+            pass
+
         # Clean up empty resource type directories
         for dir_name in ['instances', 'ecs', 'eks']:
             dir_path = region_output_dir / dir_name
@@ -248,6 +254,22 @@ def main():
             region_output_dir.rmdir()
 
         logger.info(f"Region {region} complete")
+
+    # Generate VPC overview diagrams (processes all regions)
+    if resource_type == 'vpc_overview' or resource_type == 'all':
+        logger.info("Generating VPC overview documentation...")
+        # Pass the base output directory (not including account)
+        # render_vpc_overview_pages will create account/vpc_overview subdirectories
+        base_output_dir = Path(args.output_dir)
+
+        render_vpc_overview_pages(
+            account_dir=account_dir,
+            output_dir=base_output_dir,
+            account_name=args.account,
+            diagram_format=args.format,
+            neo4j_uri=args.neo4j_uri
+        )
+        logger.info(f"VPC overview documentation generated: {base_output_dir / args.account / 'vpc_overview'}")
 
     logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
 
