@@ -66,8 +66,8 @@ class TestInstancePlantUML:
         # Verify VPC container syntax
         assert 'VPCGroup(vpc_12345678, "VPC: Test VPC (172.31.0.0/16)") {' in puml
 
-        # Verify EC2 instance is rendered
-        assert 'EC2(i_12345678, "Test Instance", "t3.micro")' in puml
+        # Verify EC2 instance is rendered (4th param for descr is empty string)
+        assert 'EC2(i_12345678, "Test Instance", "t3.micro", "")' in puml
 
         # Verify VPC closing brace comes before @enduml
         assert '}\n\n@enduml' in puml
@@ -175,8 +175,8 @@ class TestECSPlantUML:
         # Verify includes
         assert '!include <awslib20/Containers/ElasticContainerService>' in puml
 
-        # Verify ECS cluster is rendered
-        assert 'ElasticContainerService(test_cluster, "test-cluster", "ACTIVE")' in puml
+        # Verify ECS cluster is rendered (4th param for descr is empty string)
+        assert 'ElasticContainerService(test_cluster, "test-cluster", "ACTIVE", "")' in puml
 
     def test_generate_ecs_cluster_placeholder(self):
         """Should generate placeholder when cluster not found."""
@@ -233,8 +233,8 @@ class TestEKSPlantUML:
         # Verify includes
         assert '!include <awslib20/Containers/ElasticKubernetesService>' in puml
 
-        # Verify EKS cluster is rendered with VPC as child
-        assert 'ElasticKubernetesService(test_cluster, "test-cluster", "1.28")' in puml
+        # Verify EKS cluster is rendered with VPC as child (4th param for descr is empty string)
+        assert 'ElasticKubernetesService(test_cluster, "test-cluster", "1.28", "")' in puml
         assert 'VPCGroup(vpc_12345678, "VPC: Test VPC (172.31.0.0/16)")' in puml
 
     def test_generate_eks_cluster_placeholder(self):

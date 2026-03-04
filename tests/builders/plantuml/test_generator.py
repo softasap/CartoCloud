@@ -31,7 +31,9 @@ class TestClassTemplate:
 
         assert "@dataclass" in template
         assert "class EC2" in template
-        assert "alias: str" in template or "def __init__" in template
+        # alias and label are inherited from base class PlantUMLObject
+        # index 2 generates 'techn' field
+        assert "techn: str" in template
 
     def test_template_with_optional_params(self):
         """Should handle optional parameters."""
@@ -48,10 +50,13 @@ class TestClassTemplate:
         generator = PythonClassGenerator(output_path="/tmp")
         template = generator._generate_class_template(obj)
 
-        # Should have optional field (opt0 for optional parameters)
-        assert "opt0: str | None = None" in template
-        # Should have 4 total fields (alias, label + 1 optional)
-        assert template.count(": str") >= 2
+        # With min_params=3, max_params=4:
+        # - Index 0: alias (inherited from base)
+        # - Index 1: label (inherited from base)
+        # - Index 2: techn (required)
+        # - Index 3: descr (optional)
+        assert "techn: str" in template
+        assert "descr: str | None = None" in template
 
 
 class TestIdentifierMangling:

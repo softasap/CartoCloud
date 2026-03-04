@@ -89,7 +89,7 @@ def generate_instance_plantuml(account_data: AccountData, vpc_id: str) -> str:
             ec2 = EC2(
                 alias=safe_inst_id,
                 label=instance_name,
-                opt0=instance.instance_type,
+                techn=instance.instance_type,
             )
             ec2.include_path = "awslib20/Compute/EC2"
             vpc_container.add_child(ec2)
@@ -135,7 +135,7 @@ def generate_ecs_plantuml(account_data: AccountData, cluster_name: str) -> str:
         ecs = ElasticContainerService(
             alias="placeholder",
             label="No cluster data found",
-            opt0="N/A",
+            techn="N/A",
         )
         ecs.include_path = "awslib20/Containers/ElasticContainerService"
     else:
@@ -143,7 +143,7 @@ def generate_ecs_plantuml(account_data: AccountData, cluster_name: str) -> str:
         ecs = ElasticContainerService(
             alias=safe_cluster,
             label=cluster_name,
-            opt0=cluster.status,
+            techn=cluster.status,
         )
         ecs.include_path = "awslib20/Containers/ElasticContainerService"
 
@@ -191,7 +191,7 @@ def generate_eks_plantuml(account_data: AccountData, cluster_name: str) -> str:
         eks = ElasticKubernetesService(
             alias="placeholder",
             label="No cluster data found",
-            opt0="N/A",
+            techn="N/A",
         )
         eks.include_path = "awslib20/Containers/ElasticKubernetesService"
     else:
@@ -199,7 +199,7 @@ def generate_eks_plantuml(account_data: AccountData, cluster_name: str) -> str:
         eks = ElasticKubernetesService(
             alias=safe_cluster,
             label=cluster_name,
-            opt0=cluster.version,
+            techn=cluster.version,
         )
         eks.include_path = "awslib20/Containers/ElasticKubernetesService"
         eks.is_container = True

@@ -38,21 +38,21 @@ def test_vpc_with_ec2_instances_and_svg_validation(tmp_path: Path):
     ec2_1 = EC2(
         alias="i_0829528f80fd135f2",
         label="t-daemon-lcad",
-        opt0="i3.large",
+        techn="i3.large",
     )
     ec2_1.include_path = "awslib20/Compute/EC2"
 
     ec2_2 = EC2(
         alias="i_05c189436d53d44fc",
         label="Outline",
-        opt0="t2.small",
+        techn="t2.small",
     )
     ec2_2.include_path = "awslib20/Compute/EC2"
 
     ec2_3 = EC2(
         alias="i_09a0c8a5c844c6acf",
         label="x-daemon-vtsla",
-        opt0="i3.large",
+        techn="i3.large",
     )
     ec2_3.include_path = "awslib20/Compute/EC2"
 
@@ -193,7 +193,7 @@ def test_vpc_diagram_matches_expected_output(tmp_path: Path):
     ]
 
     for alias, label, instance_type in ec2_instances:
-        ec2 = EC2(alias=alias, label=label, opt0=instance_type)
+        ec2 = EC2(alias=alias, label=label, techn=instance_type)
         ec2.include_path = "awslib20/Compute/EC2"
         vpc.add_child(ec2)
 
@@ -264,7 +264,7 @@ def test_render_puml_file_and_generate_svg(tmp_path: Path):
     )
     vpc.is_container = True
 
-    ec2 = EC2(alias="i_test", label="Test EC2", opt0="t3.micro")
+    ec2 = EC2(alias="i_test", label="Test EC2", techn="t3.micro")
     ec2.include_path = "awslib20/Compute/EC2"
 
     vpc.add_child(ec2)
