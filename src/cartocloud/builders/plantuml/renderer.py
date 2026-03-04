@@ -46,6 +46,10 @@ class DiagramRenderer:
             rendered = self._render_object(obj)
             lines.append(rendered)
 
+        # Render links after objects
+        for link in diagram.links:
+            lines.append(link.render())
+
         lines.append("")
         lines.append("@enduml")
 
