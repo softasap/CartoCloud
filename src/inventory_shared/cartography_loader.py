@@ -538,6 +538,7 @@ def load_vpc_overview_data(
     MATCH (s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
     WHERE v.vpcid IN $vpc_ids
     OPTIONAL MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s)
+    OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag {key: 'Name'})
     RETURN
         v.vpcid as vpc_id,
         s.subnet_id as subnet_id,
@@ -545,7 +546,7 @@ def load_vpc_overview_data(
         s.availability_zone as az,
         s.map_public_ip_on_launch as map_public_ip,
         s.name as subnet_name,
-        collect(DISTINCT {id: i.instanceid, type: i.instancetype, state: i.state}) as instances
+        collect(DISTINCT {id: i.instanceid, type: i.instancetype, state: i.state, name: t.value}) as instances
     """
 
     vpc_ids = list(result.keys())

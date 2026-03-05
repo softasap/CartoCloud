@@ -101,7 +101,11 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         # Add EC2 instances
         for inst in subnet_data.get('instances', []):
             inst_safe_id = _safe_id(inst['id'])
-            inst_label = f"{inst['id']}\\n{inst['type']}\\n{inst['state']}"
+            inst_name = inst.get('name')
+            if inst_name:
+                inst_label = f"{inst_name}\\n{inst['id']}\\n{inst['type']}\\n{inst['state']}"
+            else:
+                inst_label = f"{inst['id']}\\n{inst['type']}\\n{inst['state']}"
             ec2 = EC2(alias=inst_safe_id, label=inst_label)
             subnet_group.add_child(ec2)
 
@@ -237,7 +241,11 @@ def generate_vpc_overview_mermaid(vpc_data: Dict[str, Any]) -> str:
         # EC2 instances
         for inst in subnet_data.get('instances', []):
             inst_safe_id = _safe_id(inst['id'])
-            inst_label = f"🖴️ {inst['id']}\\n{inst['type']}\\n{inst['state']}"
+            inst_name = inst.get('name')
+            if inst_name:
+                inst_label = f"🖴️ {inst_name}\\n{inst['id']}\\n{inst['type']}\\n{inst['state']}"
+            else:
+                inst_label = f"🖴️ {inst['id']}\\n{inst['type']}\\n{inst['state']}"
             lines.append(f"            {inst_safe_id}[\"{inst_label}\"]")
 
         # Load Balancers
