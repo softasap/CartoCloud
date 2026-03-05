@@ -473,15 +473,17 @@ def load_instance_details(
 
 
 def load_vpc_overview_data(
-    conn: Neo4jConnection
+    conn: Neo4jConnection,
+    account_id: str
 ) -> Dict[str, Dict[str, Any]]:
     """Load VPC overview data from Cartography Neo4j.
 
-    Fetches all resources for VPCs that have at least one EC2 instance.
-    Organizes resources by VPC and subnet for diagram generation.
+    Fetches all resources for VPCs in a specific account that have at least
+    one EC2 instance. Organizes resources by VPC and subnet for diagram generation.
 
     Args:
         conn: Active Neo4j connection
+        account_id: AWS Account ID to filter VPCs (e.g., "914269750698")
 
     Returns:
         Dict mapping vpc_id to VPC overview data with:
@@ -498,9 +500,10 @@ def load_vpc_overview_data(
 
     result: Dict[str, Dict[str, Any]] = {}
 
-    # First, find all VPCs that have at least one EC2 instance
+    # First, find all VPCs that have at least one EC2 instance, filtered by account
     vpc_query = """
-    MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)
+    MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v)
     RETURN DISTINCT
         v.vpcid as vpc_id,
         v.primary_cidr_block as vpc_cidr,
@@ -508,7 +511,7 @@ def load_vpc_overview_data(
         v.is_default as is_default
     """
 
-    vpc_results = conn.run_query(vpc_query)
+    vpc_results = conn.run_query(vpc_query, {"account_id": account_id})
 
     for vpc_record in vpc_results:
         vpc_id = vpc_record.get('vpc_id')

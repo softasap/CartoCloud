@@ -691,6 +691,8 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
 
 def build_vpc_overview_context(
     account_dir: Path,
+    account_name: str,
+    account_id: str | None = None,
     neo4j_uri: str = "bolt://localhost:7687"
 ) -> Dict[str, Any]:
     """Build template context for VPC overview pages.
@@ -700,6 +702,8 @@ def build_vpc_overview_context(
 
     Args:
         account_dir: Path to account-data/{account}/ directory
+        account_name: AWS account name
+        account_id: AWS Account ID for filtering (e.g., "914269750698")
         neo4j_uri: Neo4j connection URI
 
     Returns:
@@ -717,9 +721,9 @@ def build_vpc_overview_context(
     # Try to connect to Neo4j for enriched data
     neo4j_conn = connect_to_neo4j(neo4j_uri)
 
-    if neo4j_conn:
-        # Load all VPC overview data from Neo4j (already includes all regions)
-        all_vpcs_data = load_vpc_overview_data(neo4j_conn)
+    if neo4j_conn and account_id:
+        # Load VPC overview data from Neo4j, filtered by account
+        all_vpcs_data = load_vpc_overview_data(neo4j_conn, account_id)
         neo4j_conn.close()
 
         return {
@@ -756,6 +760,7 @@ def render_vpc_overview_pages(
     account_dir: Path,
     output_dir: Path,
     account_name: str,
+    account_id: str | None = None,
     diagram_format: str = "both",
     neo4j_uri: str = "bolt://localhost:7687"
 ) -> None:
@@ -767,10 +772,11 @@ def render_vpc_overview_pages(
         account_dir: Path to account-data/{account}/ directory
         output_dir: Base output directory for generated docs
         account_name: AWS account name
+        account_id: AWS Account ID for filtering (e.g., "914269750698")
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
         neo4j_uri: Neo4j connection URI
     """
-    context = build_vpc_overview_context(account_dir, neo4j_uri)
+    context = build_vpc_overview_context(account_dir, account_name, account_id, neo4j_uri)
     vpcs_data = context.get('vpcs_overview', [])
     neo4j_connected = context.get('neo4j_connected', False)
 
@@ -778,8 +784,9 @@ def render_vpc_overview_pages(
         vpc_id = vpc_data['vpc_id']
         vpc_name = vpc_data.get('vpc_name', vpc_id)
 
-        # Create VPC output directory: output_dir/account_name/vpc_overview/vpc_id
-        vpc_dir = output_dir / account_name / 'vpc_overview' / vpc_id
+        # Create VPC output directory: output_dir/vpc_overview/vpc_id
+        # Note: output_dir already includes account_name from generate_docs.py
+        vpc_dir = output_dir / 'vpc_overview' / vpc_id
         vpc_dir.mkdir(parents=True, exist_ok=True)
 
         # Pre-calculate resource counts

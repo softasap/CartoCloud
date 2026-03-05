@@ -62,7 +62,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['organizations', 'regions', 'networks', 'instances', 'all'],
+        choices=['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'all'],
         action='append',
         help='Documentation type(s) to generate. Can be specified multiple times. (default: all)'
     )
@@ -113,6 +113,22 @@ def main():
         logger.error(f"Account data directory not found: {account_dir}")
         sys.exit(1)
 
+    # Load account ID from config.json
+    import json
+    account_id = None
+    config_path = Path('config.json')
+    if config_path.exists():
+        with open(config_path) as f:
+            config = json.load(f)
+            for acc in config.get('accounts', []):
+                if acc.get('name') == args.account:
+                    account_id = acc.get('id')
+                    break
+        if account_id:
+            logger.info(f"Found account ID: {account_id}")
+        else:
+            logger.warning(f"Account '{args.account}' not found in config.json")
+
     # Disable Neo4j if flag is set
     if args.no_neo4j:
         from inventory_shared.cartography_loader import disable_neo4j
@@ -123,7 +139,7 @@ def main():
 
     # Expand 'all' to all types
     if 'all' in doc_types:
-        doc_types = ['organizations', 'regions', 'networks', 'instances']
+        doc_types = ['organizations', 'regions', 'networks', 'instances', 'vpc_overview']
 
     logger.info(f"Generating documentation types: {', '.join(doc_types)}")
     logger.info(f"Output directory: {output_dir}")
@@ -137,6 +153,7 @@ def main():
         render_instances_page,
         render_instance_diagrams,
         render_regions_page,
+        render_vpc_overview_pages,
     )
 
     # Generate each requested type
@@ -210,6 +227,20 @@ def main():
                 logger.info(f"✓ Generated instances.md and diagrams")
             except Exception as e:
                 logger.error(f"Failed to generate instances: {e}")
+
+        elif doc_type == 'vpc_overview':
+            try:
+                render_vpc_overview_pages(
+                    account_name=args.account,
+                    account_dir=account_dir,
+                    output_dir=output_dir,
+                    account_id=account_id,
+                    neo4j_uri=args.neo4j_uri,
+                    diagram_format=args.format,
+                )
+                logger.info(f"✓ Generated vpc_overview pages and diagrams")
+            except Exception as e:
+                logger.error(f"Failed to generate vpc_overview: {e}")
 
     logger.info(f"\nDocumentation generated: {output_dir}")
     logger.info("Next steps:")

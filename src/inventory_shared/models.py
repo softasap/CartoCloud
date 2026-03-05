@@ -206,6 +206,26 @@ class VPCContext:
     rds_databases: Dict[str, RDSDatabase] = field(default_factory=dict)
     elasticache_clusters: Dict[str, ElastiCacheCluster] = field(default_factory=dict)
 
+    @property
+    def has_custom_resources(self) -> bool:
+        """Returns True if VPC has any user-created resources."""
+        if self.instances:
+            return True
+        if self.ecs_clusters:
+            return True
+        if self.load_balancers:
+            return True
+        if self.rds_databases:
+            return True
+        if self.elasticache_clusters:
+            return True
+        # Check for non-default security groups
+        non_default_sgs = [sg for sg in self.security_groups.values()
+                          if not sg.group_name.startswith('default')]
+        if non_default_sgs:
+            return True
+        return False
+
 
 @dataclass
 class VPCOverview:
@@ -229,37 +249,7 @@ class VPCOverview:
     nat_gateways: List[Dict[str, str]] = field(default_factory=list)
     eks_clusters: List[Dict[str, str]] = field(default_factory=list)
     ecs_clusters: List[Dict[str, str]] = field(default_factory=list)
-
-    @property
-    def name(self) -> str:
-        return self.vpc.name or self.vpc.vpc_id
-
-    @property
-    def region(self) -> str:
-        # Extract region from VPC ID or from subnet
-        if self.subnets:
-            return list(self.subnets.values())[0].availability_zone.rstrip('abcdefghijklmnopqrstuvwxyz')
-        return "unknown"
-
-    @property
-    def has_custom_resources(self) -> bool:
-        """Returns True if VPC has any user-created resources."""
-        if self.instances:
-            return True
-        if self.ecs_clusters:
-            return True
-        if self.load_balancers:
-            return True
-        if self.rds_databases:
-            return True
-        if self.elasticache_clusters:
-            return True
-        # Check for non-default security groups
-        non_default_sgs = [sg for sg in self.security_groups.values()
-                          if not sg.group_name.startswith('default')]
-        if non_default_sgs:
-            return True
-        return False
+    db_subnet_groups: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

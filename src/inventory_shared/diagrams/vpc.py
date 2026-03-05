@@ -19,6 +19,7 @@ from cartocloud.builders.plantuml.stdlib.awslib20 import (
     VPCGroup, EC2Instance as EC2,
     PublicSubnetGroup, PrivateSubnetGroup,
     ElasticKubernetesService, ElasticContainerService,
+    RDS, DocumentDB, ElastiCache, VPCInternetGateway, VPCNATGateway,
 )
 
 
@@ -78,13 +79,12 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         subnet_aliases[subnet_id] = subnet_safe_id
 
         is_public = subnet_data.get('map_public_ip_on_launch', False)
-        subnet_name = subnet_data.get('subnet_name') or subnet_id
         cidr = subnet_data.get('cidr', '')
         az = subnet_data.get('az', '')
 
-        # Build subnet label
+        # Build subnet label - show subnet_id followed by CIDR
         subnet_type = "Public Subnet" if is_public else "Private Subnet"
-        subnet_label = f"{subnet_type} {subnet_name}\\n{cidr}"
+        subnet_label = f"{subnet_type} {subnet_id}\\n{cidr}"
 
         # Create subnet container
         if is_public:
@@ -127,16 +127,26 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         dsg_note = Note(alias=dsg_safe_id, label=dsg_label)
         vpc_group.add_child(dsg_note)
 
-        # Add RDS instances as notes connected to this DB subnet group
+        # Add RDS/DocDB instances using appropriate AWS library icons
         for rds in dsg.get('rds_instances', []):
             rds_safe_id = _safe_id(f"rds_{rds['db_instance_identifier']}")
-            rds_label = f"**RDS**\\n{rds['db_instance_identifier']}\\n{rds['engine']}\\n{rds['instance_class']}"
-            rds_note = Note(alias=rds_safe_id, label=rds_label)
-            vpc_group.add_child(rds_note)
+            engine = rds.get('engine', '').lower()
+            db_label = f"{rds['db_instance_identifier']}\\n{rds['engine']}\\n{rds['instance_class']}"
 
-            # Create link from DB subnet group to RDS instance
+            # Use appropriate icon based on engine type
+            if 'docdb' in engine or 'doc' in engine:
+                db_obj = DocumentDB(alias=rds_safe_id, label=db_label)
+            elif 'elasticache' in engine or 'redis' in engine or 'memcached' in engine:
+                db_obj = ElastiCache(alias=rds_safe_id, label=db_label)
+            else:
+                # Default to RDS for postgres, mysql, aurora, etc.
+                db_obj = RDS(alias=rds_safe_id, label=db_label)
+
+            vpc_group.add_child(db_obj)
+
+            # Create link from DB subnet group to DB instance
             spec = LinkSpec(line_kind="solid", head_kind="arrow")
-            builder.link(dsg_note, rds_note, spec)
+            builder.link(dsg_note, db_obj, spec)
 
     # Add EKS clusters at VPC level
     for eks in eks_clusters:
@@ -152,19 +162,19 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         ecs_obj = ElasticContainerService(alias=ecs_safe_id, label=ecs_label)
         vpc_group.add_child(ecs_obj)
 
-    # Add Internet Gateways as notes
+    # Add Internet Gateways using VPCInternetGateway icon
     for igw in internet_gateways:
         igw_safe_id = _safe_id(f"igw_{igw['igw_id']}")
-        igw_label = f"**Internet Gateway**\\n{igw['igw_id']}"
-        igw_note = Note(alias=igw_safe_id, label=igw_label)
-        vpc_group.add_child(igw_note)
+        igw_label = igw['igw_id']
+        igw_obj = VPCInternetGateway(alias=igw_safe_id, label=igw_label)
+        vpc_group.add_child(igw_obj)
 
-    # Add NAT Gateways as notes
+    # Add NAT Gateways using VPCNATGateway icon
     for nat in nat_gateways:
         nat_safe_id = _safe_id(f"nat_{nat['nat_gateway_id']}")
-        nat_label = f"**NAT Gateway**\\n{nat['nat_gateway_id']}"
-        nat_note = Note(alias=nat_safe_id, label=nat_label)
-        vpc_group.add_child(nat_note)
+        nat_label = nat['nat_gateway_id']
+        nat_obj = VPCNATGateway(alias=nat_safe_id, label=nat_label)
+        vpc_group.add_child(nat_obj)
 
     builder.add(vpc_group)
 
@@ -214,12 +224,11 @@ def generate_vpc_overview_mermaid(vpc_data: Dict[str, Any]) -> str:
     # Subnets
     for subnet_id, subnet_data in subnets.items():
         subnet_safe_id = _safe_id(subnet_id)
-        subnet_name = subnet_data.get('subnet_name') or subnet_id
         cidr = subnet_data.get('cidr', '')
         is_public = subnet_data.get('map_public_ip_on_launch', False)
 
         subnet_type = "Public" if is_public else "Private"
-        subnet_label = f"{subnet_type}: {subnet_name}"
+        subnet_label = f"{subnet_type}: {subnet_id}"
         if cidr:
             subnet_label += f"\\n{cidr}"
 
