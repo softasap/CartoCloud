@@ -20,7 +20,7 @@ from cartocloud.builders.plantuml.stdlib.awslib20 import (
     PublicSubnetGroup, PrivateSubnetGroup,
     ElasticKubernetesService, ElasticContainerService,
     RDS, DocumentDB, ElastiCache, VPCInternetGateway, VPCNATGateway,
-    GenericGroup,
+    GenericGroup, VPCElasticNetworkInterface,
 )
 
 
@@ -134,7 +134,7 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
     builder.add(vpc_group)
 
     # Create GenericGroups for each DB Subnet Group with their member subnets
-    # RDS instances will be added to VPC and linked to the group with dotted lines
+    # RDS instances will be added to VPC and linked via VPCElasticNetworkInterface
     for dsg in db_subnet_groups:
         dsg_name = dsg.get('name', 'unknown')
         dsg_safe_id = _safe_id(f"dsg_{dsg_name[:30]}")
@@ -143,7 +143,13 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         # Create GenericGroup for this DB Subnet Group
         dsg_group = GenericGroup(alias=dsg_safe_id, label=dsg_label)
 
-        # Add member subnets to the GenericGroup
+        # Create VPC Elastic Network Interface for this DB Subnet Group
+        eni_safe_id = _safe_id(f"eni_{dsg_name[:20]}")
+        eni_label = f"ENI\\n{dsg_name[:25]}"
+        eni = VPCElasticNetworkInterface(alias=eni_safe_id, label=eni_label)
+        dsg_group.add_child(eni)
+
+        # Add member subnets to the GenericGroup and link ENI to each subnet
         for subnet_id in dsg.get('subnet_ids', []):
             if subnet_id in subnet_objects:
                 subnet_group = subnet_objects[subnet_id]
@@ -151,10 +157,14 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
                 # Mark as added so we don't add again to VPC
                 subnet_objects[subnet_id] = None
 
+                # Create dotted link from ENI to subnet (showing ENI is in this subnet)
+                spec = LinkSpec(line_kind="dotted", head_kind="none")
+                builder.link(eni, subnet_group, spec)
+
         # Add the GenericGroup to the VPC
         vpc_group.add_child(dsg_group)
 
-        # Add RDS/DocDB instances to VPC and link them to their DB Subnet Group
+        # Add RDS/DocDB instances to VPC and link them to the ENI
         for rds in dsg.get('rds_instances', []):
             rds_safe_id = _safe_id(f"rds_{rds['db_instance_identifier']}")
             engine = rds.get('engine', '').lower()
@@ -171,9 +181,9 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
 
             vpc_group.add_child(db_obj)
 
-            # Create dotted link from RDS instance to DB Subnet Group
-            spec = LinkSpec(line_kind="dotted", head_kind="none")
-            builder.link(db_obj, dsg_group, spec)
+            # Create link from RDS instance to ENI
+            spec = LinkSpec(line_kind="solid", head_kind="arrow")
+            builder.link(db_obj, eni, spec)
 
     # Add remaining subnets (not in any DB Subnet Group) directly to VPC
     for subnet_id, subnet_group in subnet_objects.items():
