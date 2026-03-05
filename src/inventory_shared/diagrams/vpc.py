@@ -20,6 +20,7 @@ from cartocloud.builders.plantuml.stdlib.awslib20 import (
     PublicSubnetGroup, PrivateSubnetGroup,
     ElasticKubernetesService, ElasticContainerService,
     RDS, DocumentDB, ElastiCache, VPCInternetGateway, VPCNATGateway,
+    GenericGroup,
 )
 
 
@@ -70,10 +71,17 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         label=vpc_label
     )
 
-    # Track subnet aliases for DB subnet group references
+    # Track subnet aliases and which DB Subnet Groups they belong to
     subnet_aliases = {}
+    subnet_to_dsg = {}  # Maps subnet_id -> dsg_name
+    subnet_objects = {}   # Store subnet objects to add later
 
-    # Create subnets with their resources (EC2 instances, Load Balancers)
+    # Build mapping of subnets to DB Subnet Groups
+    for dsg in db_subnet_groups:
+        for subnet_id in dsg.get('subnet_ids', []):
+            subnet_to_dsg[subnet_id] = dsg.get('name')
+
+    # Create all subnet objects first
     for subnet_id, subnet_data in subnets.items():
         subnet_safe_id = _safe_id(subnet_id)
         subnet_aliases[subnet_id] = subnet_safe_id
@@ -98,7 +106,7 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
                 label=subnet_label
             )
 
-        # Add EC2 instances
+        # Add EC2 instances to subnet
         for inst in subnet_data.get('instances', []):
             inst_safe_id = _safe_id(inst['id'])
             inst_name = inst.get('name')
@@ -119,30 +127,34 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
             lb_note = Note(alias=lb_safe_id, label=lb_label)
             subnet_group.add_child(lb_note)
 
-        vpc_group.add_child(subnet_group)
+        # Store subnet object for later addition
+        subnet_objects[subnet_id] = subnet_group
 
     # Add VPC group to builder so nested objects can be linked to
     builder.add(vpc_group)
 
-    # Add DB Subnet Groups at VPC level (after subnets for better layout)
+    # Create GenericGroups for each DB Subnet Group with their member subnets
+    # RDS instances will be added to VPC and linked to the group with dotted lines
     for dsg in db_subnet_groups:
         dsg_name = dsg.get('name', 'unknown')
         dsg_safe_id = _safe_id(f"dsg_{dsg_name[:30]}")
         dsg_label = f"**DB Subnet Group**\\n{dsg_name}"
 
-        # Create DB subnet group as a note
-        dsg_note = Note(alias=dsg_safe_id, label=dsg_label)
-        vpc_group.add_child(dsg_note)
+        # Create GenericGroup for this DB Subnet Group
+        dsg_group = GenericGroup(alias=dsg_safe_id, label=dsg_label)
 
-        # Create dotted links from DB subnet group to its member subnets
+        # Add member subnets to the GenericGroup
         for subnet_id in dsg.get('subnet_ids', []):
-            if subnet_id in subnet_aliases:
-                subnet_alias = subnet_aliases[subnet_id]
-                # Use dotted line without arrow to show membership
-                spec = LinkSpec(line_kind="dotted", head_kind="none")
-                builder.link(dsg_note, subnet_alias, spec)
+            if subnet_id in subnet_objects:
+                subnet_group = subnet_objects[subnet_id]
+                dsg_group.add_child(subnet_group)
+                # Mark as added so we don't add again to VPC
+                subnet_objects[subnet_id] = None
 
-        # Add RDS/DocDB instances using appropriate AWS library icons
+        # Add the GenericGroup to the VPC
+        vpc_group.add_child(dsg_group)
+
+        # Add RDS/DocDB instances to VPC and link them to their DB Subnet Group
         for rds in dsg.get('rds_instances', []):
             rds_safe_id = _safe_id(f"rds_{rds['db_instance_identifier']}")
             engine = rds.get('engine', '').lower()
@@ -159,9 +171,14 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
 
             vpc_group.add_child(db_obj)
 
-            # Create link from DB subnet group to DB instance
-            spec = LinkSpec(line_kind="solid", head_kind="arrow")
-            builder.link(dsg_note, db_obj, spec)
+            # Create dotted link from RDS instance to DB Subnet Group
+            spec = LinkSpec(line_kind="dotted", head_kind="none")
+            builder.link(db_obj, dsg_group, spec)
+
+    # Add remaining subnets (not in any DB Subnet Group) directly to VPC
+    for subnet_id, subnet_group in subnet_objects.items():
+        if subnet_group is not None:
+            vpc_group.add_child(subnet_group)
 
     # Add EKS clusters at VPC level
     for eks in eks_clusters:
