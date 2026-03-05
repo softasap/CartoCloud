@@ -43,16 +43,53 @@ Alternative Mermaid diagram:
 
 ## Subnets
 
-| Subnet | Type | CIDR | AZ | Instances | RDS | LBs |
-|--------|------|------|-----|-----------|-----|-----|
+| Subnet | Type | CIDR | AZ | Instances | LBs |
+|--------|------|------|-----|-----------|-----|
 {% for subnet_id, subnet in subnets.items() -%}
 {%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
 {%- set inst_count = subnet.instances | length -%}
-{%- set rds_count = subnet.rds | length -%}
 {%- set lb_count = subnet.load_balancers | length -%}
 {%- set subnet_type = "Public" if subnet.map_public_ip_on_launch else "Private" -%}
-| `{{ subnet_name }}` | {{ subnet_type }} | {{ subnet.cidr | default('N/A') }} | {{ subnet.az | default('N/A') }} | {{ inst_count }} | {{ rds_count }} | {{ lb_count }} |
+| `{{ subnet_name }}` | {{ subnet_type }} | {{ subnet.cidr | default('N/A') }} | {{ subnet.az | default('N/A') }} | {{ inst_count }} | {{ lb_count }} |
 {% endfor %}
+
+---
+
+## DB Subnet Groups
+
+{% if db_subnet_groups -%}
+
+| DB Subnet Group | Description | Subnets | RDS Instances |
+|-----------------|-------------|---------|---------------|
+{% for dsg in db_subnet_groups -%}
+| `{{ dsg.name }}` | {{ dsg.description | default('') }} | {{ dsg.subnet_ids | length }} subnets | {{ dsg.rds_instances | length }} instances |
+{% endfor %}
+
+### DB Subnet Group Details
+
+{% for dsg in db_subnet_groups -%}
+
+#### {{ dsg.name }}
+
+**Member Subnets:**
+{% for subnet_id in dsg.subnet_ids -%}
+{%- set subnet = subnets.get(subnet_id) -%}
+{%- set subnet_name = subnet.subnet_name | default(subnet_id) if subnet else subnet_id -%}
+- `{{ subnet_name }}` ({{ subnet.az if subnet else 'N/A' }})
+{% endfor %}
+
+**RDS Instances:**
+{% for rds in dsg.rds_instances -%}
+- `{{ rds.db_instance_identifier }}` - {{ rds.engine }} / {{ rds.instance_class }}
+{% endfor %}
+
+{% endfor %}
+
+{% else -%}
+
+No DB Subnet Groups found in this VPC.
+
+{% endif %}
 
 ---
 
@@ -121,12 +158,11 @@ No EC2 instances found in this VPC.
 
 {% if total_rds and total_rds > 0 -%}
 
-| DB Identifier | Engine | Instance Class | AZ | Subnet |
-|---------------|--------|----------------|-----|--------|
-{% for subnet_id, subnet in subnets.items() -%}
-{%- set subnet_name = subnet.subnet_name | default(subnet_id) -%}
-{% for rds in subnet.rds -%}
-| `{{ rds.db_instance_identifier }}` | {{ rds.engine }} | {{ rds.instance_class }} | {{ rds.az | default('N/A') }} | `{{ subnet_name }}` |
+| DB Identifier | Engine | Instance Class | DB Subnet Group |
+|---------------|--------|----------------|-----------------|
+{% for dsg in db_subnet_groups -%}
+{% for rds in dsg.rds_instances -%}
+| `{{ rds.db_instance_identifier }}` | {{ rds.engine }} | {{ rds.instance_class }} | {{ dsg.name }} |
 {% endfor -%}
 {% endfor %}
 

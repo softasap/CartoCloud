@@ -784,8 +784,9 @@ def render_vpc_overview_pages(
 
         # Pre-calculate resource counts
         subnets_data = vpc_data.get('subnets', {})
+        db_subnet_groups = vpc_data.get('db_subnet_groups', [])
         total_instances = sum(len(s.get('instances', [])) for s in subnets_data.values())
-        total_rds = sum(len(s.get('rds', [])) for s in subnets_data.values())
+        total_rds = sum(len(dsg.get('rds_instances', [])) for dsg in db_subnet_groups)
         total_lb = sum(len(s.get('load_balancers', [])) for s in subnets_data.values())
 
         # Render markdown page
@@ -797,6 +798,7 @@ def render_vpc_overview_pages(
             'region': vpc_data.get('region', ''),
             'is_default': vpc_data.get('is_default', False),
             'subnets': vpc_data.get('subnets', {}),
+            'db_subnet_groups': db_subnet_groups,
             'internet_gateways': vpc_data.get('internet_gateways', []),
             'nat_gateways': vpc_data.get('nat_gateways', []),
             'eks_clusters': vpc_data.get('eks_clusters', []),

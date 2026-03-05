@@ -486,7 +486,8 @@ def load_vpc_overview_data(
     Returns:
         Dict mapping vpc_id to VPC overview data with:
         - vpc_id, vpc_name, vpc_cidr, region, is_default
-        - subnets: dict of subnet_id -> {instances, rds, elasticache, load_balancers}
+        - subnets: dict of subnet_id -> {instances, load_balancers, elasticache}
+        - db_subnet_groups: list of {name, description, subnet_ids, rds_instances}
         - internet_gateways: list of {igw_id}
         - nat_gateways: list of {nat_gateway_id, subnet_id}
         - eks_clusters: list of {name, arn}
@@ -522,13 +523,14 @@ def load_vpc_overview_data(
             'region': vpc_record.get('region') or '',
             'is_default': vpc_record.get('is_default', False),
             'subnets': {},
+            'db_subnet_groups': [],
             'internet_gateways': [],
             'nat_gateways': [],
             'eks_clusters': [],
             'ecs_clusters': [],
         }
 
-    # Load subnet details with instances
+    # Load subnet details with instances (RDS handled separately via DB subnet groups)
     subnet_query = """
     MATCH (s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
     WHERE v.vpcid IN $vpc_ids
@@ -562,35 +564,44 @@ def load_vpc_overview_data(
             'map_public_ip_on_launch': record.get('map_public_ip', False),
             'subnet_name': subnet_name,
             'instances': [i for i in record.get('instances', []) if i.get('id')],
-            'rds': [],
-            'elasticache': [],
             'load_balancers': [],
         }
 
-    # Load RDS instances (via DBSubnetGroup -> EC2Subnet)
-    rds_query = """
-    MATCH (r:RDSInstance)-[:MEMBER_OF_DB_SUBNET_GROUP]->(dsg:DBSubnetGroup)-[:RESOURCE]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    # Load DB Subnet Groups with their subnets and RDS instances
+    dsg_query = """
+    MATCH (dsg:DBSubnetGroup)-[:RESOURCE]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
     WHERE v.vpcid IN $vpc_ids
+    OPTIONAL MATCH (r:RDSInstance)-[:MEMBER_OF_DB_SUBNET_GROUP]->(dsg)
     RETURN
         v.vpcid as vpc_id,
-        s.subnet_id as subnet_id,
-        r.db_instance_identifier as db_id,
-        r.engine as engine,
-        r.db_instance_class as instance_class,
-        r.availability_zone as az
+        dsg.name as dsg_name,
+        dsg.description as dsg_description,
+        collect(DISTINCT s.subnet_id) as subnet_ids,
+        collect(DISTINCT {
+            db_instance_identifier: r.db_instance_identifier,
+            engine: r.engine,
+            instance_class: r.db_instance_class,
+            az: r.availability_zone
+        }) as rds_instances
     """
 
-    rds_results = conn.run_query(rds_query, {"vpc_ids": vpc_ids})
+    dsg_results = conn.run_query(dsg_query, {"vpc_ids": vpc_ids})
 
-    for record in rds_results:
+    for record in dsg_results:
         vpc_id = record.get('vpc_id')
-        subnet_id = record.get('subnet_id')
-        if vpc_id in result and subnet_id in result[vpc_id]['subnets']:
-            result[vpc_id]['subnets'][subnet_id]['rds'].append({
-                'db_instance_identifier': record.get('db_id'),
-                'engine': record.get('engine'),
-                'instance_class': record.get('instance_class'),
-                'az': record.get('az'),
+        if not vpc_id or vpc_id not in result:
+            continue
+
+        # Filter out None RDS instances (db_instance_identifier is the key now)
+        rds_instances = [r for r in record.get('rds_instances', []) if r.get('db_instance_identifier')]
+
+        # Only add DB subnet groups that have RDS instances
+        if rds_instances:
+            result[vpc_id]['db_subnet_groups'].append({
+                'name': record.get('dsg_name'),
+                'description': record.get('dsg_description', ''),
+                'subnet_ids': record.get('subnet_ids', []),
+                'rds_instances': rds_instances,
             })
 
     # Load Load Balancers (connected via SUBNET relationship)
