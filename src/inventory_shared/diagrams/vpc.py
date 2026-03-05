@@ -121,6 +121,9 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
 
         vpc_group.add_child(subnet_group)
 
+    # Add VPC group to builder so nested objects can be linked to
+    builder.add(vpc_group)
+
     # Add DB Subnet Groups at VPC level (after subnets for better layout)
     for dsg in db_subnet_groups:
         dsg_name = dsg.get('name', 'unknown')
@@ -130,6 +133,14 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         # Create DB subnet group as a note
         dsg_note = Note(alias=dsg_safe_id, label=dsg_label)
         vpc_group.add_child(dsg_note)
+
+        # Create dotted links from DB subnet group to its member subnets
+        for subnet_id in dsg.get('subnet_ids', []):
+            if subnet_id in subnet_aliases:
+                subnet_alias = subnet_aliases[subnet_id]
+                # Use dotted line without arrow to show membership
+                spec = LinkSpec(line_kind="dotted", head_kind="none")
+                builder.link(dsg_note, subnet_alias, spec)
 
         # Add RDS/DocDB instances using appropriate AWS library icons
         for rds in dsg.get('rds_instances', []):
@@ -179,8 +190,6 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
         nat_label = nat['nat_gateway_id']
         nat_obj = VPCNATGateway(alias=nat_safe_id, label=nat_label)
         vpc_group.add_child(nat_obj)
-
-    builder.add(vpc_group)
 
     renderer = DiagramRenderer()
     return renderer.render(builder.build())

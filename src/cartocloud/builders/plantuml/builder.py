@@ -128,24 +128,24 @@ class DiagramBuilder:
 
         Raises:
             ValueError: If from_ref or to_ref is empty string
-            ValueError: If string alias is not found in builder
+            ValueError: If string alias is not found in builder (at any level)
         """
         from cartocloud.builders.plantuml.links import Link
 
         # Extract aliases with validation
         from_alias = self._extract_alias(from_ref)
 
-        # For string aliases, validate that object exists
+        # For string aliases, validate that object exists (search nested too)
         if isinstance(from_ref, str):
-            if not any(obj.alias == from_alias for obj in self.root_objects):
+            if not self._find_at_any_level(from_alias):
                 msg = f"Object with alias '{from_ref}' not found"
                 raise ValueError(msg)
 
         to_alias = self._extract_alias(to_ref)
 
-        # For string aliases, validate that object exists
+        # For string aliases, validate that object exists (search nested too)
         if isinstance(to_ref, str):
-            if not any(obj.alias == to_alias for obj in self.root_objects):
+            if not self._find_at_any_level(to_alias):
                 msg = f"Object with alias '{to_alias}' not found"
                 raise ValueError(msg)
 
@@ -153,6 +153,25 @@ class DiagramBuilder:
         link = Link(source=from_alias, target=to_alias, spec=spec)
         self._links.append(link)
         return self
+
+    def _find_at_any_level(self, alias: str) -> bool:
+        """Check if an object with the given alias exists at any level.
+
+        Args:
+            alias: The alias to search for
+
+        Returns:
+            True if found in root_objects or any nested children
+        """
+        def exists_in_tree(obj: PlantUMLObject) -> bool:
+            if obj.alias == alias:
+                return True
+            for child in obj.children:
+                if exists_in_tree(child):
+                    return True
+            return False
+
+        return any(exists_in_tree(obj) for obj in self.root_objects)
 
     def find(self, alias: str) -> PlantUMLObject | None:
         """Find an object in the builder by its alias.
