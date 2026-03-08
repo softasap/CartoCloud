@@ -24,7 +24,7 @@ from inventory_shared.markdown_writer import (
     write_instance_documentation, write_ecs_documentation,
     write_eks_documentation
 )
-from inventory_shared.template_context import render_vpc_overview_pages, render_resource_overview_pages
+from inventory_shared.template_context import render_vpc_overview_pages, compute_resource_overview
 
 # Configure logging
 logging.basicConfig(
@@ -320,14 +320,14 @@ def main():
 
         base_output_dir = Path(args.output_dir) / account_name
 
-        render_resource_overview_pages(
+        compute_resource_overview(
             account_dir=account_dir,
             output_dir=base_output_dir,
             account_name=account_name,
             account_id=account_id,
             neo4j_uri=args.neo4j_uri
         )
-        logger.info(f"Resource overview documentation generated: {base_output_dir / 'resource_overview'}")
+        logger.info(f"Resource overview documentation generated: {base_output_dir / 'resource_overview.md'}")
 
     logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
 

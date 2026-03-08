@@ -1082,7 +1082,7 @@ def build_resource_overview_context(
         conn.close()
 
 
-def render_resource_overview_pages(
+def compute_resource_overview(
     account_dir: Path,
     output_dir: Path,
     account_name: str,
@@ -1115,14 +1115,13 @@ def render_resource_overview_pages(
         'generation_time': datetime.now().isoformat(),
     }
 
-    # Create output directory
-    overview_dir = output_dir / 'resource_overview'
-    overview_dir.mkdir(parents=True, exist_ok=True)
+    # Create output directory if needed
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     render_template_to_file(
         'pages/resource_overview.md.j2',
         page_context,
-        overview_dir / 'index.md'
+        output_dir / 'resource_overview.md'
     )
 
-    logger.info(f"Resource overview generated: {overview_dir / 'index.md'}")
+    logger.info(f"Resource overview generated: {output_dir / 'resource_overview.md'}")

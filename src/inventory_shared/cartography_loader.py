@@ -793,16 +793,15 @@ def load_resource_overview_data(
     # RDS Instances
     # =============================================================================
     rds_query = """
-    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(dsg:DBSubnetGroup)<-[:MEMBER_OF_DB_SUBNET_GROUP]-(r:RDSInstance)
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(r:RDSInstance)
     OPTIONAL MATCH (r)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    WHERE r.region IS NOT NULL
     RETURN DISTINCT
-        v.region as region,
+        r.region as region,
         r.db_instance_identifier as resource_id,
         coalesce(t.value, r.db_instance_identifier) as resource_name,
         r.db_instance_class as resource_size,
-        r.engine + ' Database' as resource_type,
-        dsg.name as subnet_group,
-        v.vpcid as vpc_id
+        r.engine + ' Database' as resource_type
     ORDER BY region, resource_name
     """
 
@@ -825,8 +824,6 @@ def load_resource_overview_data(
             'resource_name': record.get('resource_name'),
             'resource_size': record.get('resource_size'),
             'resource_type': record.get('resource_type'),
-            'subnet_group': record.get('subnet_group'),
-            'vpc_id': record.get('vpc_id'),
         })
 
     # =============================================================================
@@ -915,14 +912,12 @@ def load_resource_overview_data(
     # Elastic IPs
     # =============================================================================
     eip_query = """
-    MATCH (eip:ElasticIPAddress)
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(eip:ElasticIPAddress)
     WHERE eip.allocation_id IS NOT NULL
-    OPTIONAL MATCH (i:EC2Instance)-[:ELASTIC_IP_ADDRESS]-(eip)
     OPTIONAL MATCH (eip)-[:TAGGED]->(t:AWSTag {key: 'Name'})
-    OPTIONAL MATCH (eip)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
-    OPTIONAL MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v)
+    OPTIONAL MATCH (i:EC2Instance)-[:ELASTIC_IP_ADDRESS]->(eip)
     RETURN DISTINCT
-        coalesce(v.region, 'global') as region,
+        coalesce(eip.region, 'global') as region,
         eip.allocation_id as resource_id,
         coalesce(t.value, eip.public_ip) as resource_name,
         eip.public_ip as resource_size,
