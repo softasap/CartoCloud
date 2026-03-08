@@ -29,7 +29,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.instances | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.instance_id }}` | {{ r.tags.Name | default(r.instance_id, true) }} | {{ r.instance_type }} | EC2 Instance |
 {% endfor %}
 
 {% endif -%}
@@ -40,7 +40,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.rds_instances | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.db_instance_id }}` | {{ r.tags.Name | default(r.db_name, true) }} | {{ r.instance_type }} | {{ r.engine }} Database |
 {% endfor %}
 
 {% endif -%}
@@ -51,7 +51,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.elasticache_clusters | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.cluster_id }}` | {{ r.tags.Name | default(r.cluster_id, true) }} | {{ r.node_type }} | {{ r.engine }} Cluster |
 {% endfor %}
 
 {% endif -%}
@@ -73,7 +73,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.elastic_ips | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.allocation_id }}` | {{ r.tags.Name | default(r.public_ip, true) }} | {{ r.public_ip }} | Elastic IP |
 {% endfor %}
 
 {% endif -%}
@@ -84,7 +84,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.load_balancers | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.arn }}` | {{ r.name }} | {{ r.lb_type }} | {{ r.lb_type }} Load Balancer |
 {% endfor %}
 
 {% endif -%}
@@ -95,7 +95,7 @@ This page provides a unified view of all AWS resources across all regions.
 | Resource ID | Resource Name | Resource Size | Resource Type |
 |-------------|---------------|---------------|---------------|
 {% for r in resources.s3_buckets | default([]) -%}
-| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+| `{{ r.name }}` | {{ r.tags.Name | default(r.name, true) }} |  | S3 Bucket |
 {% endfor %}
 
 {% endif %}

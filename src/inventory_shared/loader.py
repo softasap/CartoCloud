@@ -83,6 +83,14 @@ def load_account_data(
                     conn, account_data.account_id, account_data.instances
                 )
 
+                # If no instances from CloudMapper, try loading from Neo4j
+                if not account_data.instances:
+                    logger.info("No instances from CloudMapper, loading from Neo4j...")
+                    account_data.instances = _load_instances_from_neo4j(
+                        conn, account_data.account_id, region
+                    )
+                    account_data.build_indexes()
+
                 logger.info("Cartography data loaded successfully")
             finally:
                 conn.close()
@@ -123,6 +131,74 @@ def enrich_with_cartography(
         return cloudmapper_data
     finally:
         conn.close()
+
+
+def _load_instances_from_neo4j(
+    conn,
+    account_id: str,
+    region: str
+) -> dict:
+    """Load EC2 instances from Neo4j for a specific region.
+
+    Args:
+        conn: Active Neo4j connection
+        account_id: AWS Account ID
+        region: AWS region to filter instances
+
+    Returns:
+        Dict mapping instance_id to EC2Instance
+    """
+    from .models import EC2Instance
+
+    query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:PART_OF_SUBNET]-(i:EC2Instance)
+    WHERE v.region = $region
+    OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag)
+    OPTIONAL MATCH (i)-[:MEMBER_OF_EC2_SECURITY_GROUP]->(sg:EC2SecurityGroup)
+    RETURN DISTINCT
+        i.instanceid as instance_id,
+        i.instancetype as instance_type,
+        i.state as state,
+        s.subnet_id as subnet_id,
+        v.vpcid as vpc_id,
+        i.privateipaddress as private_ip,
+        i.publicipaddress as public_ip,
+        collect(DISTINCT sg.groupid) as security_groups,
+        collect(DISTINCT {key: t.key, value: t.value}) as tags
+    ORDER BY instance_id
+    """
+
+    results = conn.run_query(query, {"account_id": account_id, "region": region})
+    instances = {}
+
+    for record in results:
+        instance_id = record.get('instance_id')
+        if not instance_id:
+            continue
+
+        # Convert tags list to dict
+        tags_dict = {}
+        for tag in record.get('tags', []):
+            key = tag.get('key')
+            value = tag.get('value')
+            if key:
+                tags_dict[key] = value
+
+        instance = EC2Instance(
+            instance_id=instance_id,
+            instance_type=record.get('instance_type', ''),
+            state=record.get('state', ''),
+            vpc_id=record.get('vpc_id', ''),
+            subnet_id=record.get('subnet_id', ''),
+            private_ip=record.get('private_ip'),
+            public_ip=record.get('public_ip'),
+            security_groups=record.get('security_groups', []),
+            tags=tags_dict,
+        )
+        instances[instance_id] = instance
+
+    logger.info(f"Loaded {len(instances)} instances from Neo4j for region {region}")
+    return instances
 
 
 def _extract_account_id(account_dir: Path) -> str:

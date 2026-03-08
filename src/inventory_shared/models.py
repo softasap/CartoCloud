@@ -341,3 +341,48 @@ class AccountData:
                     sg_list.append(self.security_groups[sg_id])
             if sg_list:
                 self.security_groups_by_instance[instance.instance_id] = sg_list
+
+# =============================================================================
+# Resource Overview Data Classes
+# =============================================================================
+
+@dataclass
+class ResourceOverviewNATGateway:
+    """NAT Gateway in resource overview."""
+    resource_id: str
+    resource_name: str
+    resource_size: str  # e.g., nat.t3.small
+    resource_type: str = "NAT Gateway"
+    subnet_id: str = ""
+    vpc_id: str = ""
+
+
+@dataclass
+class RegionResources:
+    """All resources for a single region in resource overview."""
+    region: str
+
+    instances: List["EC2Instance"] = field(default_factory=list)
+    rds_instances: List["RDSDatabase"] = field(default_factory=list)
+    elasticache_clusters: List["ElastiCacheCluster"] = field(default_factory=list)
+    nat_gateways: List[ResourceOverviewNATGateway] = field(default_factory=list)
+    elastic_ips: List["ElasticIP"] = field(default_factory=list)
+    load_balancers: List["AWSLoadBalancer"] = field(default_factory=list)
+    s3_buckets: List["S3Bucket"] = field(default_factory=list)
+
+    @property
+    def total_resources(self) -> int:
+        """Return total count of resources in this region."""
+        return (
+            len(self.instances) + len(self.rds_instances) +
+            len(self.elasticache_clusters) + len(self.nat_gateways) +
+            len(self.elastic_ips) + len(self.load_balancers) +
+            len(self.s3_buckets)
+        )
+
+
+@dataclass
+class ResourceOverview:
+    """Container for resource overview data across all regions."""
+    regions: List[RegionResources] = field(default_factory=list)
+    neo4j_connected: bool = True

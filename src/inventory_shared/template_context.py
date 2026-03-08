@@ -1040,10 +1040,11 @@ def build_resource_overview_context(
     Returns:
         Context dict with:
         - regions: list of regions with resources
-        - resources_by_region: dict mapping region to resource lists
+        - resources_by_region: dict mapping region to RegionResources dataclass
         - neo4j_connected: bool
     """
-    from .cartography_loader import connect_to_neo4j, load_resource_overview_data
+    from .cartography_loader import connect_to_neo4j
+    from .neo4j_queries import build_resource_overview
 
     conn = connect_to_neo4j(neo4j_uri)
 
@@ -1064,19 +1065,26 @@ def build_resource_overview_context(
         }
 
     try:
-        all_resources = load_resource_overview_data(conn, account_id)
+        overview = build_resource_overview(conn, account_id)
+
+        # Convert RegionResources list to dict for template access
+        resources_by_region = {
+            region.region: region
+            for region in overview.regions
+            if region.total_resources > 0
+        }
 
         # Filter out regions with no resources
-        regions_with_resources = []
-        for region, resources in all_resources.items():
-            total_count = sum(len(v) for v in resources.values())
-            if total_count > 0:
-                regions_with_resources.append(region)
+        regions_with_resources = [
+            region.region
+            for region in overview.regions
+            if region.total_resources > 0
+        ]
 
         return {
             'regions': sorted(regions_with_resources),
-            'resources_by_region': all_resources,
-            'neo4j_connected': True,
+            'resources_by_region': resources_by_region,
+            'neo4j_connected': overview.neo4j_connected,
         }
     finally:
         conn.close()

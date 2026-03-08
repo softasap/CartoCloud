@@ -219,6 +219,32 @@ def main():
             bool(account_data.eks_clusters)
         )
 
+        # If no resources from CloudMapper data but Neo4j is available,
+        # check if Neo4j has resources for this region
+        if not has_resources and not args.no_neo4j:
+            from inventory_shared.cartography_loader import connect_to_neo4j
+            conn = connect_to_neo4j(args.neo4j_uri)
+            if conn and conn.connected:
+                try:
+                    # Quick check for any resources in this region from Neo4j
+                    check_query = """
+                    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)
+                    WHERE v.region = $region
+                    OPTIONAL MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v)
+                    OPTIONAL MATCH (ecs:ECSCluster)-[:MEMBER_OF_AWS_VPC]->(v)
+                    OPTIONAL MATCH (eks:EKSCluster)-[:MEMBER_OF_AWS_VPC]->(v)
+                    RETURN count(DISTINCT i) + count(DISTINCT ecs) + count(DISTINCT eks) as resource_count
+                    """
+                    result = conn.run_query(check_query, {
+                        "account_id": account_id,
+                        "region": region
+                    })
+                    if result and result[0].get('resource_count', 0) > 0:
+                        has_resources = True
+                        logger.info(f"Found {result[0].get('resource_count')} resources in Neo4j for region {region}")
+                finally:
+                    conn.close()
+
         if not has_resources:
             logger.info(f"No resources found in region {region}, skipping")
             # Remove empty region directory
@@ -289,7 +315,12 @@ def main():
         for dir_name in ['instances', 'ecs', 'eks']:
             dir_path = region_output_dir / dir_name
             if dir_path.exists() and dir_name not in created_dirs:
-                dir_path.rmdir()
+                # Only remove if empty (not just if not created this run)
+                try:
+                    dir_path.rmdir()
+                except OSError:
+                    # Directory not empty, leave it alone
+                    pass
 
         # Remove region directory if it became empty
         if region_output_dir.exists() and not any(region_output_dir.iterdir()):
@@ -300,19 +331,18 @@ def main():
     # Generate VPC overview diagrams (processes all regions)
     if resource_type == 'vpc_overview' or resource_type == 'all':
         logger.info("Generating VPC overview documentation...")
-        # Pass the base output directory (not including account)
-        # render_vpc_overview_pages will create account/vpc_overview subdirectories
-        base_output_dir = Path(args.output_dir)
+        # Pass the full output path including account name
+        vpc_output_dir = Path(args.output_dir) / account_name
 
         render_vpc_overview_pages(
             account_dir=account_dir,
-            output_dir=base_output_dir,
+            output_dir=vpc_output_dir,
             account_name=account_name,
             account_id=account_id,
             diagram_format=args.format,
             neo4j_uri=args.neo4j_uri
         )
-        logger.info(f"VPC overview documentation generated: {base_output_dir / account_name / 'vpc_overview'}")
+        logger.info(f"VPC overview documentation generated: {vpc_output_dir / 'vpc_overview'}")
 
     # Generate resource overview (processes all regions via Neo4j)
     if resource_type == 'resource_overview' or resource_type == 'all':
