@@ -783,10 +783,11 @@ def render_vpc_overview_pages(
     for vpc_data in vpcs_data:
         vpc_id = vpc_data['vpc_id']
         vpc_name = vpc_data.get('vpc_name', vpc_id)
+        region = vpc_data.get('region', '')
 
-        # Create VPC output directory: output_dir/vpc_overview/vpc_id
+        # Create VPC output directory: output_dir/region/vpc_overview/vpc_id
         # Note: output_dir already includes account_name from generate_docs.py
-        vpc_dir = output_dir / 'vpc_overview' / vpc_id
+        vpc_dir = output_dir / region / 'vpc_overview' / vpc_id
         vpc_dir.mkdir(parents=True, exist_ok=True)
 
         # Pre-calculate resource counts
@@ -819,7 +820,7 @@ def render_vpc_overview_pages(
         render_template_to_file(
             'pages/vpc_overview.md.j2',
             page_context,
-            vpc_dir / 'index.md'
+            vpc_dir / f'{vpc_id}.md'
         )
 
         # Generate PlantUML diagram

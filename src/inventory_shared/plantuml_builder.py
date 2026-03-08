@@ -10,6 +10,7 @@ from typing import Dict, List
 
 from cartocloud.builders.plantuml.builder import DiagramBuilder
 from cartocloud.builders.plantuml.renderer import DiagramRenderer
+from cartocloud.builders.plantuml.links import Link, LinkSpec
 
 # Import generated awslib20 classes
 from cartocloud.builders.plantuml.stdlib.awslib20.groups.vpcgroup import VPCGroup
@@ -48,6 +49,8 @@ def generate_instance_plantuml(account_data: AccountData, vpc_id: str) -> str:
     # Get VPC info
     vpc = account_data.vpcs.get(vpc_id)
     vpc_name = vpc.name if vpc else vpc_id
+    if vpc and not vpc.name:
+        vpc_name = vpc.vpc_id
     vpc_cidr = vpc.cidr_block if vpc else ""
 
     # Create VPC container
@@ -94,11 +97,13 @@ def generate_instance_plantuml(account_data: AccountData, vpc_id: str) -> str:
             ec2.include_path = "awslib20/Compute/EC2"
             vpc_container.add_child(ec2)
 
-    # Create security groups
+    # Create security groups and build mapping for links
+    sg_alias_map: Dict[str, str] = {}  # sg_id -> safe_alias
     for sg in account_data.security_groups.values():
         if sg.vpc_id == vpc_id:
             sg_name = sg.group_name or sg.group_id
             safe_sg_id = _make_safe_id(sg.group_id)
+            sg_alias_map[sg.group_id] = safe_sg_id
 
             sg_obj = SecurityGroupGroup(
                 alias=safe_sg_id,
@@ -109,8 +114,22 @@ def generate_instance_plantuml(account_data: AccountData, vpc_id: str) -> str:
             vpc_container.add_child(sg_obj)
 
     # Build and render diagram
-    builder = DiagramBuilder(title="EC2 Instances in VPC")
+    builder = DiagramBuilder(title=f"EC2 Instances in VPC {vpc_id}")
     builder.add(vpc_container)
+
+    # Add links between instances and their security groups
+    for instance in account_data.instances.values():
+        if instance.vpc_id == vpc_id and instance.security_groups:
+            safe_inst_id = _make_safe_id(instance.instance_id)
+            for sg_id in instance.security_groups:
+                if sg_id in sg_alias_map:
+                    safe_sg_id = sg_alias_map[sg_id]
+                    # Create link from instance to security group
+                    builder.link(
+                        from_ref=safe_inst_id,
+                        to_ref=safe_sg_id,
+                        spec=LinkSpec(line_kind="dashed", head_kind="arrow", label="uses"),
+                    )
 
     diagram = builder.build()
     renderer = DiagramRenderer()
