@@ -1,0 +1,107 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("Resource Overview", account_name) }}
+
+Generated: {{ generation_time | format_date }}
+
+This page provides a unified view of all AWS resources across all regions.
+
+---
+
+{% for region in regions -%}
+{% set resources = resources_by_region[region] -%}
+{# Calculate total resources in this region #}
+{%- set total_instances = resources.instances | default([]) | length -%}
+{%- set total_rds = resources.rds_instances | default([]) | length -%}
+{%- set total_elasticache = resources.elasticache_clusters | default([]) | length -%}
+{%- set total_nat = resources.nat_gateways | default([]) | length -%}
+{%- set total_eip = resources.elastic_ips | default([]) | length -%}
+{%- set total_lb = resources.load_balancers | default([]) | length -%}
+{%- set total_s3 = resources.s3_buckets | default([]) | length -%}
+{%- set total_resources = total_instances + total_rds + total_elasticache + total_nat + total_eip + total_lb + total_s3 -%}
+
+## Region: {{ region }}
+
+**Total Resources**: {{ total_resources }}
+
+{% if total_instances > 0 %}
+### EC2 Instances
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.instances | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_rds > 0 %}
+### RDS Instances
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.rds_instances | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_elasticache > 0 %}
+### ElastiCache Clusters
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.elasticache_clusters | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_nat > 0 %}
+### NAT Gateways
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.nat_gateways | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_eip > 0 %}
+### Elastic IPs
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.elastic_ips | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_lb > 0 %}
+### Load Balancers
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.load_balancers | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_s3 > 0 %}
+### S3 Buckets
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.s3_buckets | default([]) -%}
+| `{{ r.resource_id }}` | {{ r.resource_name }} | {{ r.resource_size }} | {{ r.resource_type }} |
+{% endfor %}
+
+{% endif %}
+
+{% endfor %}
+
+---
+
+{{ layout.page_footer() }}

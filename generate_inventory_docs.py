@@ -24,7 +24,7 @@ from inventory_shared.markdown_writer import (
     write_instance_documentation, write_ecs_documentation,
     write_eks_documentation
 )
-from inventory_shared.template_context import render_vpc_overview_pages
+from inventory_shared.template_context import render_vpc_overview_pages, render_resource_overview_pages
 
 # Configure logging
 logging.basicConfig(
@@ -72,7 +72,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['instances', 'ecs', 'eks', 'vpc_overview', 'all'],
+        choices=['instances', 'ecs', 'eks', 'vpc_overview', 'resource_overview', 'all'],
         default='all',
         help='Resource type to generate diagrams for (default: all)'
     )
@@ -111,6 +111,43 @@ Examples:
     return parser.parse_args()
 
 
+def get_account_info(account_name: str) -> tuple[str, str]:
+    """Get account ID and display name from config.json (repo root).
+
+    Args:
+        account_name: Account name from --account argument
+
+    Returns:
+        Tuple of (account_id, account_display_name)
+    """
+    import json
+
+    # config.json is in the same directory as this script (repo root)
+    script_dir = Path(__file__).parent
+    config_file = script_dir / "config.json"
+    default_id = ""
+
+    if not config_file.exists():
+        logger.warning(f"Config file not found: {config_file}")
+        return default_id, account_name
+
+    try:
+        with open(config_file) as f:
+            data = json.load(f)
+
+        for account in data.get("accounts", []):
+            if account.get("name") == account_name:
+                account_id = account.get("id", default_id)
+                return account_id, account_name
+
+        logger.warning(f"Account '{account_name}' not found in config.json")
+        return default_id, account_name
+
+    except (json.JSONDecodeError, IOError) as e:
+        logger.warning(f"Error reading config.json: {e}")
+        return default_id, account_name
+
+
 def get_available_regions(account_dir: Path) -> list:
     """Discover all available regions in the account data directory.
 
@@ -133,6 +170,10 @@ def main():
     """Main entry point."""
     args = parse_args()
 
+    # Get account info from config.json
+    account_id, account_name = get_account_info(args.account)
+    logger.info(f"Processing account: {account_name} (ID: {account_id})")
+
     # Set up paths
     account_dir = Path(args.account_dir) / args.account
 
@@ -150,6 +191,9 @@ def main():
     else:
         regions = [args.region]
         logger.info(f"Processing single region: {args.region}")
+
+    # Store resource type for use inside and outside region loop
+    resource_type = args.type
 
     # Process each region
     for region in regions:
@@ -191,8 +235,6 @@ def main():
         created_dirs = set()
 
         # Generate documentation based on type
-        resource_type = args.type
-
         if resource_type in ('instances', 'all'):
             if account_data.instances:
                 logger.info("Generating EC2 instance documentation...")
@@ -265,11 +307,27 @@ def main():
         render_vpc_overview_pages(
             account_dir=account_dir,
             output_dir=base_output_dir,
-            account_name=args.account,
+            account_name=account_name,
+            account_id=account_id,
             diagram_format=args.format,
             neo4j_uri=args.neo4j_uri
         )
-        logger.info(f"VPC overview documentation generated: {base_output_dir / args.account / 'vpc_overview'}")
+        logger.info(f"VPC overview documentation generated: {base_output_dir / account_name / 'vpc_overview'}")
+
+    # Generate resource overview (processes all regions via Neo4j)
+    if resource_type == 'resource_overview' or resource_type == 'all':
+        logger.info("Generating resource overview documentation...")
+
+        base_output_dir = Path(args.output_dir) / account_name
+
+        render_resource_overview_pages(
+            account_dir=account_dir,
+            output_dir=base_output_dir,
+            account_name=account_name,
+            account_id=account_id,
+            neo4j_uri=args.neo4j_uri
+        )
+        logger.info(f"Resource overview documentation generated: {base_output_dir / 'resource_overview'}")
 
     logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
 

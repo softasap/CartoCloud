@@ -8,7 +8,7 @@ Loads AWS resource data from Cartography's Neo4j database.
 import logging
 from typing import Any, Dict, List, Optional
 
-from .models import EKSCluster, EC2Instance, AWSLoadBalancer
+from .models import EKSCluster, EC2Instance, AWSLoadBalancer, RDSDatabase, ElastiCacheCluster
 
 logger = logging.getLogger(__name__)
 
@@ -710,5 +710,345 @@ def load_vpc_overview_data(
         name = record.get('name')
         if vpc_id in result and name:
             result[vpc_id]['vpc_name'] = name
+
+    return result
+
+
+def load_resource_overview_data(
+    conn: Neo4jConnection,
+    account_id: str
+) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """Load resource overview data from Cartography Neo4j.
+
+    Fetches all resources for an AWS account, organized by region.
+    Returns a unified structure for generating resource overview markdown.
+
+    Args:
+        conn: Active Neo4j connection
+        account_id: AWS Account ID to filter resources (e.g., "914269750698")
+
+    Returns:
+        Dict mapping region_name to resource types:
+        {
+            "us-east-1": {
+                "instances": [...],
+                "rds_instances": [...],
+                "elasticache_clusters": [...],
+                "nat_gateways": [...],
+                "elastic_ips": [...],
+                "load_balancers": [...],
+                "s3_buckets": [...]  # global, not region-specific
+            },
+            ...
+        }
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    result: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+
+    # =============================================================================
+    # EC2 Instances
+    # =============================================================================
+    instance_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:PART_OF_SUBNET]-(i:EC2Instance)
+    OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        v.region as region,
+        i.instanceid as resource_id,
+        coalesce(t.value, i.instanceid) as resource_name,
+        i.instancetype as resource_size,
+        'EC2 Instance' as resource_type,
+        i.state as state,
+        s.subnet_id as subnet_id,
+        v.vpcid as vpc_id
+    ORDER BY region, resource_name
+    """
+
+    instance_results = conn.run_query(instance_query, {"account_id": account_id})
+
+    for record in instance_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["instances"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'state': record.get('state'),
+            'subnet_id': record.get('subnet_id'),
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # RDS Instances
+    # =============================================================================
+    rds_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(dsg:DBSubnetGroup)<-[:MEMBER_OF_DB_SUBNET_GROUP]-(r:RDSInstance)
+    OPTIONAL MATCH (r)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        v.region as region,
+        r.db_instance_identifier as resource_id,
+        coalesce(t.value, r.db_instance_identifier) as resource_name,
+        r.db_instance_class as resource_size,
+        r.engine + ' Database' as resource_type,
+        dsg.name as subnet_group,
+        v.vpcid as vpc_id
+    ORDER BY region, resource_name
+    """
+
+    rds_results = conn.run_query(rds_query, {"account_id": account_id})
+
+    for record in rds_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["rds_instances"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'subnet_group': record.get('subnet_group'),
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # ElastiCache Clusters
+    # =============================================================================
+    elasticache_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:RESOURCE]-(c:ElasticacheCluster)
+    OPTIONAL MATCH (c)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        v.region as region,
+        c.cache_cluster_id as resource_id,
+        coalesce(t.value, c.cache_cluster_id) as resource_name,
+        c.cache_node_type as resource_size,
+        c.engine + ' Cluster' as resource_type,
+        c.cache_cluster_status as state,
+        v.vpcid as vpc_id
+    ORDER BY region, resource_name
+    """
+
+    elasticache_results = conn.run_query(elasticache_query, {"account_id": account_id})
+
+    for record in elasticache_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["elasticache_clusters"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'state': record.get('state'),
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # NAT Gateways (found as EC2Route with nat_gateway_id)
+    # =============================================================================
+    nat_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:ASSOCIATED_SUBNET]-(rta:EC2RouteTableAssociation)<-[:ASSOCIATION]-(rt:EC2RouteTable)-[:ROUTE]->(r:EC2Route)
+    WHERE r.nat_gateway_id IS NOT NULL
+    OPTIONAL MATCH (r)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        r.region as region,
+        r.nat_gateway_id as resource_id,
+        coalesce(t.value, r.nat_gateway_id) as resource_name,
+        s.subnet_id as subnet_id,
+        s.vpc_id as vpc_id,
+        'NAT Gateway' as resource_type,
+        'nat.' + s.subnet_id as resource_size
+    ORDER BY region, resource_name
+    """
+
+    nat_results = conn.run_query(nat_query, {"account_id": account_id})
+
+    for record in nat_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["nat_gateways"] = result[region].get("nat_gateways", [])
+        result[region]["nat_gateways"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'subnet_id': record.get('subnet_id'),
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # Elastic IPs
+    # =============================================================================
+    eip_query = """
+    MATCH (eip:ElasticIPAddress)
+    WHERE eip.allocation_id IS NOT NULL
+    OPTIONAL MATCH (i:EC2Instance)-[:ELASTIC_IP_ADDRESS]-(eip)
+    OPTIONAL MATCH (eip)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    OPTIONAL MATCH (eip)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    OPTIONAL MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v)
+    RETURN DISTINCT
+        coalesce(v.region, 'global') as region,
+        eip.allocation_id as resource_id,
+        coalesce(t.value, eip.public_ip) as resource_name,
+        eip.public_ip as resource_size,
+        'Elastic IP' as resource_type,
+        eip.domain as domain,
+        i.instanceid as instance_id,
+        eip.association_id as association_id
+    ORDER BY region, resource_name
+    """
+
+    eip_results = conn.run_query(eip_query, {"account_id": account_id})
+
+    for record in eip_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["elastic_ips"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'domain': record.get('domain'),
+            'instance_id': record.get('instance_id'),
+            'association_id': record.get('association_id'),
+        })
+
+    # =============================================================================
+    # Load Balancers (ALB/NLB/Classic)
+    # =============================================================================
+    lb_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)
+    // ALB/NLB (LoadBalancerV2)
+    OPTIONAL MATCH (lbv2:LoadBalancerV2)-[:MEMBER_OF_AWS_VPC]->(v)
+    OPTIONAL MATCH (lbv2)-[:TAGGED]->(tv2:AWSTag {key: 'Name'})
+    // Classic ELB (same nodes have LoadBalancer label too)
+    OPTIONAL MATCH (lb:LoadBalancer)-[:MEMBER_OF_AWS_VPC]->(v)
+    OPTIONAL MATCH (lb)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        v.region as region,
+        coalesce(lbv2.arn, lb.arn) as resource_id,
+        coalesce(tv2.value, t.value, lbv2.name, lb.name) as resource_name,
+        coalesce(lbv2.type, 'network') as resource_size,
+        coalesce(lbv2.type, 'network') + ' Load Balancer' as resource_type,
+        lbv2.dnsname as dns_name,
+        lb.dnsname as classic_dns,
+        v.vpcid as vpc_id
+    ORDER BY region, resource_name
+    """
+
+    lb_results = conn.run_query(lb_query, {"account_id": account_id})
+
+    for record in lb_results:
+        region = record.get('region', 'unknown')
+        resource_id = record.get('resource_id')
+
+        # Skip if no resource ID (missing data)
+        if not resource_id or resource_id == 'None':
+            continue
+
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        lb_type = record.get('resource_size', 'network')
+        dns_name = record.get('dns_name') or record.get('classic_dns')
+
+        result[region]["load_balancers"].append({
+            'resource_id': resource_id,
+            'resource_name': record.get('resource_name') or resource_id,
+            'resource_size': lb_type,
+            'resource_type': record.get('resource_type'),
+            'dns_name': dns_name,
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # S3 Buckets (account-level, not region-specific)
+    # =============================================================================
+    s3_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(b:S3Bucket)
+    OPTIONAL MATCH (b)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        b.name as resource_id,
+        coalesce(t.value, b.name) as resource_name,
+        '' as resource_size,
+        'S3 Bucket' as resource_type,
+        b.region as bucket_region
+    ORDER BY resource_name
+    """
+
+    s3_results = conn.run_query(s3_query, {"account_id": account_id})
+
+    # S3 buckets are global; add to all regions or create a 'global' entry
+    for record in s3_results:
+        bucket_region = record.get('bucket_region', 'global')
+        if bucket_region not in result:
+            result[bucket_region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "nat_gateways": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[bucket_region]["s3_buckets"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
+            'bucket_region': record.get('bucket_region'),
+        })
 
     return result

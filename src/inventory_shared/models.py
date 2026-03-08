@@ -171,6 +171,7 @@ class RDSDatabase:
     subnet_group: str = ""
     status: str = "available"
     endpoint: str = ""
+    tags: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -185,6 +186,43 @@ class ElastiCacheCluster:
     subnet_group: str = ""
     status: str = "available"
     endpoint: str = ""
+    tags: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class S3Bucket:
+    """S3 Bucket (account-level resource)."""
+    name: str
+    region: str = ""
+    creation_date: str = ""
+    tags: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class ElasticIP:
+    """Elastic IP address."""
+    allocation_id: str
+    public_ip: str
+    private_ip: Optional[str] = None
+    instance_id: Optional[str] = None
+    network_interface_id: Optional[str] = None
+    domain: str = ""  # vpc or standard
+    tags: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class CloudLoadBalancer:
+    """Load Balancer from CloudMapper data."""
+    arn: str
+    name: str
+    dns_name: str
+    lb_type: str = "network"  # application, network, gateway, classic
+    vpc_id: str = ""
+    scheme: str = ""  # internet-facing or internal
+    state: str = ""
+    type: str = ""  # For ALB/NLB: network, application
+    created_time: str = ""
+    tags: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

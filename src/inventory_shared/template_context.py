@@ -1014,3 +1014,115 @@ def validate_mermaid_syntax(mermaid_content: str) -> bool:
                 return False
 
     return True
+
+
+# =============================================================================
+# RESOURCE OVERVIEW DOCUMENTATION
+# =============================================================================
+
+def build_resource_overview_context(
+    account_dir: Path,
+    account_name: str,
+    account_id: str | None = None,
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> Dict[str, Any]:
+    """Build template context for resource overview pages.
+
+    Loads all resources from all regions via Neo4j/Cartography.
+    Organizes resources by region for a unified markdown table view.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        account_name: AWS account name
+        account_id: AWS Account ID for filtering (e.g., "914269750698")
+        neo4j_uri: Neo4j connection URI
+
+    Returns:
+        Context dict with:
+        - regions: list of regions with resources
+        - resources_by_region: dict mapping region to resource lists
+        - neo4j_connected: bool
+    """
+    from .cartography_loader import connect_to_neo4j, load_resource_overview_data
+
+    conn = connect_to_neo4j(neo4j_uri)
+
+    if not conn or not conn.connected:
+        logger.warning("Neo4j connection failed, resource overview requires Neo4j")
+        return {
+            'regions': [],
+            'resources_by_region': {},
+            'neo4j_connected': False,
+        }
+
+    if not account_id:
+        logger.warning("Account ID is required for resource overview")
+        return {
+            'regions': [],
+            'resources_by_region': {},
+            'neo4j_connected': False,
+        }
+
+    try:
+        all_resources = load_resource_overview_data(conn, account_id)
+
+        # Filter out regions with no resources
+        regions_with_resources = []
+        for region, resources in all_resources.items():
+            total_count = sum(len(v) for v in resources.values())
+            if total_count > 0:
+                regions_with_resources.append(region)
+
+        return {
+            'regions': sorted(regions_with_resources),
+            'resources_by_region': all_resources,
+            'neo4j_connected': True,
+        }
+    finally:
+        conn.close()
+
+
+def render_resource_overview_pages(
+    account_dir: Path,
+    output_dir: Path,
+    account_name: str,
+    account_id: str | None = None,
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> None:
+    """Render resource overview page with unified markdown table.
+
+    Generates a single page with all resources organized by region.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        account_name: AWS account name
+        account_id: AWS Account ID for filtering (e.g., "914269750698")
+        neo4j_uri: Neo4j connection URI
+    """
+    context = build_resource_overview_context(
+        account_dir, account_name, account_id, neo4j_uri
+    )
+
+    if not context.get('neo4j_connected'):
+        logger.warning("Skipping resource overview: Neo4j not connected")
+        return
+
+    page_context = {
+        'account_name': account_name,
+        'regions': context.get('regions', []),
+        'resources_by_region': context.get('resources_by_region', {}),
+        'generation_time': datetime.now().isoformat(),
+    }
+
+    # Create output directory
+    overview_dir = output_dir / 'resource_overview'
+    overview_dir.mkdir(parents=True, exist_ok=True)
+
+    render_template_to_file(
+        'pages/resource_overview.md.j2',
+        page_context,
+        overview_dir / 'index.md'
+    )
+
+    logger.info(f"Resource overview generated: {overview_dir / 'index.md'}")
