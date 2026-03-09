@@ -474,12 +474,14 @@ def build_resource_overview(
     })
 
     # Query all resources directly with region information
+    # Note: Handles both cases - subnets connected via VPC or directly to account
     instance_results = conn.run_query("""
-        MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:PART_OF_SUBNET]-(i:EC2Instance)
+        MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(s:EC2Subnet)<-[:PART_OF_SUBNET]-(i:EC2Instance)
+        OPTIONAL MATCH (s)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
         OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag)
         OPTIONAL MATCH (i)-[:MEMBER_OF_EC2_SECURITY_GROUP]->(sg:EC2SecurityGroup)
         RETURN DISTINCT
-            v.region as region,
+            coalesce(v.region, s.region, i.region) as region,
             i.instanceid as instance_id,
             i.instancetype as instance_type,
             i.state as state,

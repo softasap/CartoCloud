@@ -5,16 +5,18 @@ Markdown documentation writer.
 Generates markdown files with embedded diagrams and resource attribute tables.
 """
 
-from typing import Dict, List, Optional
+from pathlib import Path
 
-from .models import AccountData, EC2Instance, SecurityGroup
+from .models import AccountData
 
 
 def write_instance_documentation(
     account_data: AccountData,
     vpc_id: str,
+    output_dir: Path,
     format_type: str = "both",
-    neo4j_connected: bool = False
+    neo4j_connected: bool = False,
+    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for EC2 instances in a VPC.
 
@@ -38,7 +40,11 @@ def write_instance_documentation(
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        lines.append(f"!include {base_name}.puml")
+        if render_plantuml_absolute_path_in_template_includes:
+            puml_path = (output_dir / f"{base_name}.puml").resolve()
+            lines.append(f"!include {puml_path}")
+        else:
+            lines.append(f"!include {base_name}.puml")
         lines.append("```")
         lines.append("")
 
@@ -169,8 +175,10 @@ def write_instance_documentation(
 def write_ecs_documentation(
     account_data: AccountData,
     cluster_name: str,
+    output_dir: Path,
     format_type: str = "both",
-    neo4j_connected: bool = False
+    neo4j_connected: bool = False,
+    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for ECS cluster."""
     lines = []
@@ -188,7 +196,11 @@ def write_ecs_documentation(
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        lines.append(f"!include {base_name}.puml")
+        if render_plantuml_absolute_path_in_template_includes:
+            puml_path = (output_dir / f"{base_name}.puml").resolve()
+            lines.append(f"!include {puml_path}")
+        else:
+            lines.append(f"!include {base_name}.puml")
         lines.append("```")
         lines.append("")
 
@@ -223,8 +235,10 @@ def write_ecs_documentation(
 def write_eks_documentation(
     account_data: AccountData,
     cluster_name: str,
+    output_dir: Path,
     format_type: str = "both",
-    neo4j_connected: bool = False
+    neo4j_connected: bool = False,
+    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for EKS cluster."""
     lines = []
@@ -242,7 +256,11 @@ def write_eks_documentation(
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        lines.append(f"!include {base_name}.puml")
+        if render_plantuml_absolute_path_in_template_includes:
+            puml_path = (output_dir / f"{base_name}.puml").resolve()
+            lines.append(f"!include {puml_path}")
+        else:
+            lines.append(f"!include {base_name}.puml")
         lines.append("```")
         lines.append("")
 

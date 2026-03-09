@@ -53,7 +53,7 @@ class DiagramRenderer:
         lines.append("")
         lines.append("@enduml")
 
-        return "\n".join(lines)
+        return "\n".join(lines) + "\n"
 
     def _render_object(self, obj: PlantUMLObject, indent: int = 0) -> str:
         """Render a single object and its children.

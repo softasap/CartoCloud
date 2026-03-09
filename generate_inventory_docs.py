@@ -24,7 +24,10 @@ from inventory_shared.markdown_writer import (
     write_instance_documentation, write_ecs_documentation,
     write_eks_documentation
 )
-from inventory_shared.template_context import render_vpc_overview_pages, compute_resource_overview
+from inventory_shared.template_context import (
+    render_vpc_overview_pages, compute_resource_overview,
+    render_organizations_page
+)
 
 # Configure logging
 logging.basicConfig(
@@ -359,6 +362,20 @@ def main():
         )
         logger.info(f"Resource overview documentation generated: {base_output_dir / 'resource_overview.md'}")
 
+    # Generate organizations page and diagrams
+    if resource_type == 'all':
+        logger.info("Generating organizations documentation...")
+        org_output_dir = Path(args.output_dir) / account_name
+
+        render_organizations_page(
+            account_name=account_name,
+            account_dir=account_dir,
+            output_dir=org_output_dir,
+            format_type=args.format,
+            account_id=account_id
+        )
+        logger.info(f"Organizations documentation generated: {org_output_dir / 'organizations.md'}")
+
     logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
 
 
@@ -393,7 +410,7 @@ def _generate_instance_docs(account_data, output_dir, format_type, neo4j_connect
 
         # Generate markdown documentation
         markdown = write_instance_documentation(
-            account_data, vpc_id, format_type, neo4j_connected
+            account_data, vpc_id, output_dir, format_type, neo4j_connected
         )
         (output_dir / f"{base_name}.md").write_text(markdown)
         files_created += 1
@@ -424,7 +441,7 @@ def _generate_ecs_docs(account_data, output_dir, format_type, neo4j_connected):
 
         # Generate markdown documentation
         markdown = write_ecs_documentation(
-            account_data, cluster_name, format_type, neo4j_connected
+            account_data, cluster_name, output_dir, format_type, neo4j_connected
         )
         (output_dir / f"{base_name}.md").write_text(markdown)
         files_created += 1
@@ -455,7 +472,7 @@ def _generate_eks_docs(account_data, output_dir, format_type, neo4j_connected):
 
         # Generate markdown documentation
         markdown = write_eks_documentation(
-            account_data, cluster_name, format_type, neo4j_connected
+            account_data, cluster_name, output_dir, format_type, neo4j_connected
         )
         (output_dir / f"{base_name}.md").write_text(markdown)
         files_created += 1

@@ -22,10 +22,17 @@
 
 ## Diagrams
 
-Organization hierarchy diagrams:
+### PlantUML
 
-- **PlantUML**: [organizations/hierarchy.puml](organizations/hierarchy.puml)
-- **Mermaid**: [organizations/hierarchy.mmd](organizations/hierarchy.mmd)
+```plantuml
+{{ plantuml_diagram }}```{% if aws_organization %}
+
+
+### Mermaid
+
+```mermaid
+{{ mermaid_diagram }}```
+{% endif %}
 
 {%- else -%}
 

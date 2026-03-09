@@ -501,9 +501,13 @@ def load_vpc_overview_data(
     result: Dict[str, Dict[str, Any]] = {}
 
     # First, find all VPCs that have at least one EC2 instance, filtered by account
+    # Handles both: subnets with MEMBER_OF_AWS_VPC OR direct RESOURCE to account
     vpc_query = """
     MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)
-    MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v)
+    WHERE EXISTS {
+        MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s:EC2Subnet)
+        WHERE (s)-[:MEMBER_OF_AWS_VPC]->(v) OR (s.vpc_id = v.id)
+    }
     RETURN DISTINCT
         v.vpcid as vpc_id,
         v.primary_cidr_block as vpc_cidr,
@@ -534,13 +538,19 @@ def load_vpc_overview_data(
         }
 
     # Load subnet details with instances (RDS handled separately via DB subnet groups)
+    # Handles both: subnets with MEMBER_OF_AWS_VPC OR matching vpc_id property
     subnet_query = """
-    MATCH (s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
-    WHERE v.vpcid IN $vpc_ids
+    MATCH (s:EC2Subnet)
+    WHERE EXISTS {
+        MATCH (v:AWSVpc)
+        WHERE v.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v) OR s.vpc_id = v.id)
+    }
     OPTIONAL MATCH (i:EC2Instance)-[:PART_OF_SUBNET]->(s)
     OPTIONAL MATCH (i)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    OPTIONAL MATCH (v_match:AWSVpc)
+    WHERE v_match.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v_match) OR s.vpc_id = v_match.id)
     RETURN
-        v.vpcid as vpc_id,
+        v_match.vpcid as vpc_id,
         s.subnet_id as subnet_id,
         s.cidr_block as cidr,
         s.availability_zone as az,
@@ -572,12 +582,18 @@ def load_vpc_overview_data(
         }
 
     # Load DB Subnet Groups with their subnets and RDS instances
+    # Handles both: subnets with MEMBER_OF_AWS_VPC OR matching vpc_id property
     dsg_query = """
-    MATCH (dsg:DBSubnetGroup)-[:RESOURCE]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
-    WHERE v.vpcid IN $vpc_ids
+    MATCH (dsg:DBSubnetGroup)-[:RESOURCE]->(s:EC2Subnet)
+    WHERE EXISTS {
+        MATCH (v:AWSVpc)
+        WHERE v.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v) OR s.vpc_id = v.id)
+    }
     OPTIONAL MATCH (r:RDSInstance)-[:MEMBER_OF_DB_SUBNET_GROUP]->(dsg)
+    OPTIONAL MATCH (v_match:AWSVpc)
+    WHERE v_match.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v_match) OR s.vpc_id = v_match.id)
     RETURN
-        v.vpcid as vpc_id,
+        v_match.vpcid as vpc_id,
         dsg.name as dsg_name,
         dsg.description as dsg_description,
         collect(DISTINCT s.subnet_id) as subnet_ids,
@@ -609,25 +625,37 @@ def load_vpc_overview_data(
             })
 
     # Load Load Balancers (connected via SUBNET relationship)
+    # Load Load Balancers (connected via SUBNET relationship)
+    # Handles both: subnets with MEMBER_OF_AWS_VPC OR matching vpc_id property
     lb_query = """
-    MATCH (lb:LoadBalancerV2)-[:SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
-    WHERE v.vpcid IN $vpc_ids
+    MATCH (lb:LoadBalancerV2)-[:SUBNET]->(s:EC2Subnet)
+    WHERE EXISTS {
+        MATCH (v:AWSVpc)
+        WHERE v.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v) OR s.vpc_id = v.id)
+    }
+    OPTIONAL MATCH (v_match:AWSVpc)
+    WHERE v_match.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v_match) OR s.vpc_id = v_match.id)
     RETURN
-        v.vpcid as vpc_id,
+        v_match.vpcid as vpc_id,
         s.subnet_id as subnet_id,
         lb.name as name,
-        lb.dnsname as dns_name,
+        coalesce(lb.dnsname, lb.dns_name) as dns_name,
         lb.type as lb_type,
         lb.scheme as scheme,
         lb.arn as arn
     UNION
-    MATCH (lb:LoadBalancer)-[:SUBNET]->(s:EC2Subnet)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
-    WHERE v.vpcid IN $vpc_ids
+    MATCH (lb:LoadBalancer)-[:SUBNET]->(s:EC2Subnet)
+    WHERE EXISTS {
+        MATCH (v:AWSVpc)
+        WHERE v.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v) OR s.vpc_id = v.id)
+    }
+    OPTIONAL MATCH (v_match:AWSVpc)
+    WHERE v_match.vpcid IN $vpc_ids AND ((s)-[:MEMBER_OF_AWS_VPC]->(v_match) OR s.vpc_id = v_match.id)
     RETURN
-        v.vpcid as vpc_id,
+        v_match.vpcid as vpc_id,
         s.subnet_id as subnet_id,
-        lb.load_balancer_name as name,
-        lb.dns_name as dns_name,
+        coalesce(lb.name, lb.load_balancer_name) as name,
+        coalesce(lb.dns_name, lb.dnsname) as dns_name,
         'classic' as lb_type,
         'internet-facing' as scheme,
         lb.arn as arn

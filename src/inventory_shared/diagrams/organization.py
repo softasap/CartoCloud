@@ -108,7 +108,7 @@ def generate_organization_mermaid(org: AWSOrganization) -> str:
             else:
                 lines.append(f'    {org_safe_id} --> {account_safe_id}')
 
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n"
 
 
 def _find_account_by_id(org: AWSOrganization, account_id: str):

@@ -257,11 +257,20 @@ def render_template_to_file(
 # Context Builders for User Stories
 # =============================================================================
 
-def build_organizations_context(account_dir: Path) -> Dict[str, Any]:
+def build_organizations_context(
+    account_dir: Path,
+    account_id: Optional[str] = None,
+    account_name: Optional[str] = None
+) -> Dict[str, Any]:
     """Build template context for organizations page.
+
+    For multi-account organizations, uses CloudMapper organization data.
+    For standalone accounts, creates a pseudo-organization with the account as master.
 
     Args:
         account_dir: Path to account-data directory
+        account_id: AWS Account ID (optional, for standalone accounts)
+        account_name: Account name (optional, for standalone accounts)
 
     Returns:
         Dict with aws_organization key containing AWSOrganization data
@@ -291,6 +300,29 @@ def build_organizations_context(account_dir: Path) -> Dict[str, Any]:
         }
         return {'aws_organization': org_dict}
 
+    # No organization data found - create pseudo-organization for standalone account
+    if account_id:
+        logger.info(f"No organization data found, creating pseudo-organization for account {account_id}")
+        org_dict = {
+            'id': f'standalone-{account_id}',
+            'arn': None,
+            'master_account_id': account_id,
+            'master_account_email': None,
+            'accounts': [
+                {
+                    'id': account_id,
+                    'name': account_name or account_id,
+                    'email': None,
+                    'joined_method': 'CREATED',
+                    'joined_timestamp': None,
+                    'status': 'ACTIVE',
+                    'is_master': True,
+                    'arn': None,
+                }
+            ]
+        }
+        return {'aws_organization': org_dict}
+
     return {'aws_organization': None}
 
 
@@ -298,21 +330,111 @@ def render_organizations_page(
     account_name: str,
     account_dir: Path,
     output_dir: Path,
-    templates_dir: Optional[Path] = None
+    templates_dir: Optional[Path] = None,
+    format_type: str = "both",
+    account_id: Optional[str] = None
 ) -> None:
-    """Render organizations.md page.
+    """Render organizations.md page with embedded diagram content.
+
+    Generates diagrams in memory and includes their content in the markdown.
+    Also saves diagrams to separate files for reference.
 
     Args:
         account_name: Account name
         account_dir: Path to account-data directory
         output_dir: Path to output directory
         templates_dir: Path to templates directory (optional)
+        format_type: Which diagram formats to generate ("plantuml", "mermaid", "both")
+        account_id: AWS Account ID for standalone accounts
     """
     context = {
         'account_name': account_name,
         'generation_time': datetime.now().isoformat(),
     }
-    context.update(build_organizations_context(account_dir))
+    context.update(build_organizations_context(account_dir, account_id, account_name))
+
+    org = parse_organization_data(account_dir)
+    if org:
+        # Generate PlantUML diagram content
+        if format_type in ('plantuml', 'both'):
+            plantuml_diagram = generate_organization_plantuml(org)
+            context['plantuml_diagram'] = plantuml_diagram
+        else:
+            context['plantuml_diagram'] = ''
+
+        # Generate Mermaid diagram content
+        if format_type in ('mermaid', 'both'):
+            mermaid_diagram = generate_organization_mermaid(org)
+            context['mermaid_diagram'] = mermaid_diagram
+        else:
+            context['mermaid_diagram'] = ''
+
+        # Save diagrams to separate files
+        diagrams_dir = Path(output_dir) / 'organizations'
+        diagrams_dir.mkdir(parents=True, exist_ok=True)
+
+        if context.get('plantuml_diagram'):
+            plantuml_path = diagrams_dir / 'hierarchy.puml'
+            with open(plantuml_path, 'w') as f:
+                f.write(context['plantuml_diagram'])
+            logger.info(f"Saved PlantUML diagram: {plantuml_path}")
+
+        if context.get('mermaid_diagram'):
+            mermaid_path = diagrams_dir / 'hierarchy.mmd'
+            with open(mermaid_path, 'w') as f:
+                f.write(context['mermaid_diagram'])
+            logger.info(f"Saved Mermaid diagram: {mermaid_path}")
+    elif account_id:
+        # Create pseudo organization for standalone account and generate diagrams
+        from .models import AWSOrganization, AWSAccount
+        pseudo_org = AWSOrganization(
+            id=f'standalone-{account_id}',
+            master_account_id=account_id,
+            master_account_email='',
+            accounts=[
+                AWSAccount(
+                    id=account_id,
+                    name=account_name or account_id,
+                    email='',
+                    status='ACTIVE',
+                    is_master=True,
+                    joined_method='CREATED'
+                )
+            ]
+        )
+
+        # Generate PlantUML diagram content
+        if format_type in ('plantuml', 'both'):
+            plantuml_diagram = generate_organization_plantuml(pseudo_org)
+            context['plantuml_diagram'] = plantuml_diagram
+        else:
+            context['plantuml_diagram'] = ''
+
+        # Generate Mermaid diagram content
+        if format_type in ('mermaid', 'both'):
+            mermaid_diagram = generate_organization_mermaid(pseudo_org)
+            context['mermaid_diagram'] = mermaid_diagram
+        else:
+            context['mermaid_diagram'] = ''
+
+        # Save diagrams to separate files
+        diagrams_dir = Path(output_dir) / 'organizations'
+        diagrams_dir.mkdir(parents=True, exist_ok=True)
+
+        if context.get('plantuml_diagram'):
+            plantuml_path = diagrams_dir / 'hierarchy.puml'
+            with open(plantuml_path, 'w') as f:
+                f.write(context['plantuml_diagram'])
+            logger.info(f"Saved PlantUML diagram: {plantuml_path}")
+
+        if context.get('mermaid_diagram'):
+            mermaid_path = diagrams_dir / 'hierarchy.mmd'
+            with open(mermaid_path, 'w') as f:
+                f.write(context['mermaid_diagram'])
+            logger.info(f"Saved Mermaid diagram: {mermaid_path}")
+    else:
+        context['plantuml_diagram'] = ''
+        context['mermaid_diagram'] = ''
 
     output_path = Path(output_dir) / 'organizations.md'
     render_template_to_file('pages/organizations.md.j2', context, output_path, templates_dir)
