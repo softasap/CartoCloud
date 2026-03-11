@@ -11,11 +11,14 @@ from typing import Optional
 
 from .models import AccountData
 from .cloudmapper_loader import (
-    load_vpcs, load_subnets, load_security_groups, load_instances,
-    load_ecs_clusters, load_ecs_services
+    load_cloudmapper_vpcs, load_cloudmapper_subnets, load_cloudmapper_security_groups,
+    load_cloudmapper_instances, load_cloudmapper_ecs_clusters, load_cloudmapper_ecs_services
 )
 from .cartography_loader import (
-    connect_to_neo4j, load_eks_clusters, load_instances_with_roles
+    connect_to_neo4j,
+    load_cartography_eks_clusters,
+    load_cartography_ecs_clusters,
+    load_cartography_instances_with_roles
 )
 
 logger = logging.getLogger(__name__)
@@ -56,14 +59,15 @@ def load_account_data(
     )
 
     # Load foundational networking data
-    account_data.vpcs = load_vpcs(account_dir, region)
-    account_data.subnets = load_subnets(account_dir, region)
-    account_data.security_groups = load_security_groups(account_dir, region)
+    account_data.vpcs = load_cloudmapper_vpcs(account_dir, region)
+    account_data.subnets = load_cloudmapper_subnets(account_dir, region)
+    account_data.security_groups = load_cloudmapper_security_groups(account_dir, region)
 
     # Load compute resources
-    account_data.instances = load_instances(account_dir, region)
-    account_data.ecs_clusters = load_ecs_clusters(account_dir, region)
-    account_data.ecs_clusters.update(load_ecs_services(account_dir, region))
+    account_data.instances = load_cloudmapper_instances(account_dir, region)
+    account_data.ecs_clusters = load_cloudmapper_ecs_clusters(account_dir, region)
+    # Note: ECS services from CloudMapper are not merged with clusters
+    # They are separate resources that can be rendered separately
 
     # Build indexes for efficient lookups
     account_data.build_indexes()
@@ -74,12 +78,24 @@ def load_account_data(
         if conn:
             try:
                 # Load EKS clusters (only available from Cartography)
-                account_data.eks_clusters = load_eks_clusters(
+                account_data.eks_clusters = load_cartography_eks_clusters(
                     conn, account_data.account_id
                 )
 
+                # Merge ECS clusters from Neo4j with CloudMapper data
+                neo4j_ecs = load_cartography_ecs_clusters(conn, account_data.account_id)
+                for cluster_name, cluster in neo4j_ecs.items():
+                    if cluster_name not in account_data.ecs_clusters:
+                        account_data.ecs_clusters[cluster_name] = cluster
+                    else:
+                        # Merge: enrich existing cluster with VPC ID from Neo4j if not set
+                        if not account_data.ecs_clusters[cluster_name].vpc_id and cluster.vpc_id:
+                            account_data.ecs_clusters[cluster_name].vpc_id = cluster.vpc_id
+                if neo4j_ecs:
+                    logger.info(f"Merged {len(neo4j_ecs)} ECS clusters from Neo4j")
+
                 # Enrich instances with IAM roles
-                load_instances_with_roles(
+                load_cartography_instances_with_roles(
                     conn, account_data.account_id, account_data.instances
                 )
 
@@ -119,12 +135,12 @@ def enrich_with_cartography(
 
     try:
         # Add EKS clusters
-        cloudmapper_data.eks_clusters = load_eks_clusters(
+        cloudmapper_data.eks_clusters = load_cartography_eks_clusters(
             conn, cloudmapper_data.account_id
         )
 
         # Enrich instances with IAM roles
-        load_instances_with_roles(
+        load_cartography_instances_with_roles(
             conn, cloudmapper_data.account_id, cloudmapper_data.instances
         )
 

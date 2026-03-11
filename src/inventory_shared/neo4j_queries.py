@@ -10,7 +10,7 @@ import logging
 from typing import List, Optional
 
 from .models import (
-    EC2Instance, RDSDatabase, ElastiCacheCluster, AWSLoadBalancer, S3Bucket, ElasticIP,
+    EC2Instance, RDSDatabase, ElastiCacheCluster, ECSCluster, AWSLoadBalancer, S3Bucket, ElasticIP,
     ResourceOverviewNATGateway,
     RegionResources, ResourceOverview,
 )
@@ -467,6 +467,7 @@ def build_resource_overview(
         'instances': [],
         'rds_instances': [],
         'elasticache_clusters': [],
+        'ecs_clusters': [],
         'nat_gateways': [],
         'elastic_ips': [],
         'load_balancers': [],
@@ -618,6 +619,35 @@ def build_resource_overview(
             )
         )
 
+    # Query ECS clusters with region
+    ecs_results = conn.run_query("""
+        MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)
+        OPTIONAL MATCH (ecs)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+        OPTIONAL MATCH (ecs)-[:TAGGED]->(t:AWSTag)
+        RETURN DISTINCT
+            coalesce(v.region, 'unknown') as region,
+            ecs.name as cluster_name,
+            ecs.arn as cluster_arn,
+            coalesce(ecs.status, 'ACTIVE') as status,
+            v.vpcid as vpc_id
+        ORDER BY cluster_name
+    """, {"account_id": account_id})
+
+    for record in ecs_results:
+        region = record.get('region', 'unknown')
+        cluster_name = record.get('cluster_name')
+        if not cluster_name:
+            continue
+
+        regions_dict[region]['ecs_clusters'].append(
+            ECSCluster(
+                cluster_arn=record.get('cluster_arn') or '',
+                cluster_name=cluster_name,
+                status=record.get('status') or 'ACTIVE',
+                vpc_id=record.get('vpc_id'),
+            )
+        )
+
     # Group NAT gateways by region
     nat_results = conn.run_query("""
         MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(v:AWSVpc)<-[:MEMBER_OF_AWS_VPC]-(s:EC2Subnet)<-[:ASSOCIATED_SUBNET]-(rta:EC2RouteTableAssociation)<-[:ASSOCIATION]-(rt:EC2RouteTable)-[:ROUTE]->(r:EC2Route)
@@ -763,6 +793,7 @@ def build_resource_overview(
             instances=resources['instances'],
             rds_instances=resources['rds_instances'],
             elasticache_clusters=resources['elasticache_clusters'],
+            ecs_clusters=resources['ecs_clusters'],
             nat_gateways=resources['nat_gateways'],
             elastic_ips=resources['elastic_ips'],
             load_balancers=resources['load_balancers'],

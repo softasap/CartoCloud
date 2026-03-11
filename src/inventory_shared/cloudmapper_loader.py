@@ -42,7 +42,7 @@ def _get_tag_value(tags: List[dict], key: str) -> Optional[str]:
     return None
 
 
-def load_vpcs(account_dir: Path, region: str = "us-east-1") -> Dict[str, VPC]:
+def load_cloudmapper_vpcs(account_dir: Path, region: str = "us-east-1") -> Dict[str, VPC]:
     """Load VPCs from CloudMapper data."""
     vpcs = {}
     file_path = account_dir / region / "ec2-describe-vpcs.json"
@@ -77,7 +77,7 @@ def load_vpcs(account_dir: Path, region: str = "us-east-1") -> Dict[str, VPC]:
     return vpcs
 
 
-def load_subnets(account_dir: Path, region: str = "us-east-1") -> Dict[str, Subnet]:
+def load_cloudmapper_subnets(account_dir: Path, region: str = "us-east-1") -> Dict[str, Subnet]:
     """Load subnets from CloudMapper data."""
     subnets = {}
     file_path = account_dir / region / "ec2-describe-subnets.json"
@@ -105,7 +105,7 @@ def load_subnets(account_dir: Path, region: str = "us-east-1") -> Dict[str, Subn
     return subnets
 
 
-def load_security_groups(account_dir: Path, region: str = "us-east-1") -> Dict[str, SecurityGroup]:
+def load_cloudmapper_security_groups(account_dir: Path, region: str = "us-east-1") -> Dict[str, SecurityGroup]:
     """Load security groups from CloudMapper data."""
     sgs = {}
     file_path = account_dir / region / "ec2-describe-security-groups.json"
@@ -133,7 +133,7 @@ def load_security_groups(account_dir: Path, region: str = "us-east-1") -> Dict[s
     return sgs
 
 
-def load_instances(account_dir: Path, region: str = "us-east-1") -> Dict[str, EC2Instance]:
+def load_cloudmapper_instances(account_dir: Path, region: str = "us-east-1") -> Dict[str, EC2Instance]:
     """Load EC2 instances from CloudMapper data."""
     instances = {}
     file_path = account_dir / region / "ec2-describe-instances.json"
@@ -179,7 +179,7 @@ def load_instances(account_dir: Path, region: str = "us-east-1") -> Dict[str, EC
     return instances
 
 
-def load_ecs_clusters(account_dir: Path, region: str = "us-east-1") -> Dict[str, ECSCluster]:
+def load_cloudmapper_ecs_clusters(account_dir: Path, region: str = "us-east-1") -> Dict[str, ECSCluster]:
     """Load ECS clusters from CloudMapper data."""
     clusters = {}
     file_path = account_dir / region / "ecs-list-clusters.json"
@@ -207,7 +207,7 @@ def load_ecs_clusters(account_dir: Path, region: str = "us-east-1") -> Dict[str,
     return clusters
 
 
-def load_ecs_services(account_dir: Path, region: str = "us-east-1") -> Dict[str, ECSService]:
+def load_cloudmapper_ecs_services(account_dir: Path, region: str = "us-east-1") -> Dict[str, ECSService]:
     """Load ECS services from CloudMapper data.
 
     Note: CloudMapper may not have individual service files in standard collect.

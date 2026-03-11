@@ -13,11 +13,12 @@ This page provides a unified view of all AWS resources across all regions.
 {%- set total_instances = resources.instances | default([]) | length -%}
 {%- set total_rds = resources.rds_instances | default([]) | length -%}
 {%- set total_elasticache = resources.elasticache_clusters | default([]) | length -%}
+{%- set total_ecs = resources.ecs_clusters | default([]) | length -%}
 {%- set total_nat = resources.nat_gateways | default([]) | length -%}
 {%- set total_eip = resources.elastic_ips | default([]) | length -%}
 {%- set total_lb = resources.load_balancers | default([]) | length -%}
 {%- set total_s3 = resources.s3_buckets | default([]) | length -%}
-{%- set total_resources = total_instances + total_rds + total_elasticache + total_nat + total_eip + total_lb + total_s3 -%}
+{%- set total_resources = total_instances + total_rds + total_elasticache + total_ecs + total_nat + total_eip + total_lb + total_s3 -%}
 
 ## Region: {{ region }}
 
@@ -52,6 +53,17 @@ This page provides a unified view of all AWS resources across all regions.
 |-------------|---------------|---------------|---------------|
 {% for r in resources.elasticache_clusters | default([]) -%}
 | `{{ r.cluster_id }}` | {{ r.tags.Name | default(r.cluster_id, true) }} | {{ r.node_type }} | {{ r.engine }} Cluster |
+{% endfor %}
+
+{% endif -%}
+
+{% if total_ecs > 0 %}
+### ECS Clusters
+
+| Resource ID | Resource Name | Resource Size | Resource Type |
+|-------------|---------------|---------------|---------------|
+{% for r in resources.ecs_clusters | default([]) -%}
+| `{{ r.cluster_name }}` | {{ r.cluster_name }} | {{ r.status }} | ECS Cluster |
 {% endfor %}
 
 {% endif -%}

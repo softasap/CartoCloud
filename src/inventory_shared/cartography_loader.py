@@ -8,7 +8,7 @@ Loads AWS resource data from Cartography's Neo4j database.
 import logging
 from typing import Any, Dict, List, Optional
 
-from .models import EKSCluster, EC2Instance, AWSLoadBalancer, RDSDatabase, ElastiCacheCluster
+from .models import EKSCluster, EC2Instance, ECSCluster, AWSLoadBalancer, RDSDatabase, ElastiCacheCluster
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def disable_neo4j() -> None:
     logger.info("Neo4j integration disabled")
 
 
-def load_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, EKSCluster]:
+def load_cartography_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, EKSCluster]:
     """Load EKS clusters from Cartography Neo4j.
 
     Args:
@@ -161,7 +161,54 @@ def load_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, EKSCl
     return clusters
 
 
-def load_instances_with_roles(
+def load_cartography_ecs_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, ECSCluster]:
+    """Load ECS clusters from Cartography Neo4j.
+
+    Args:
+        conn: Active Neo4j connection
+        account_id: AWS account ID to filter clusters
+
+    Returns:
+        Dict mapping cluster name to ECSCluster object
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)
+    RETURN ecs.name as name, ecs.arn as arn, ecs.status as status
+    """
+
+    results = conn.run_query(query, {"account_id": account_id})
+    clusters = {}
+
+    for record in results:
+        name = record.get('name')
+        if name:
+            # Query for VPC associated with this cluster
+            vpc_query = """
+            MATCH (ecs:ECSCluster {name: $name})
+            OPTIONAL MATCH (ecs)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+            RETURN v.vpcid as vpc_id
+            """
+            vpc_results = conn.run_query(vpc_query, {"name": name})
+            vpc_id = None
+            if vpc_results and vpc_results[0].get('vpc_id'):
+                vpc_id = vpc_results[0].get('vpc_id')
+
+            cluster = ECSCluster(
+                cluster_arn=record.get('arn', ''),
+                cluster_name=name,
+                status=record.get('status', 'ACTIVE'),
+                vpc_id=vpc_id
+            )
+            clusters[name] = cluster
+
+    logger.info(f"Loaded {len(clusters)} ECS clusters from Neo4j")
+    return clusters
+
+
+def load_cartography_instances_with_roles(
     conn: Neo4jConnection,
     account_id: str,
     instances: Dict[str, EC2Instance]
@@ -201,7 +248,7 @@ def load_instances_with_roles(
     return iam_roles
 
 
-def get_instance_iam_roles(
+def load_cartography_instance_iam_roles(
     conn: Neo4jConnection,
     instance_ids: List[str]
 ) -> Dict[str, str]:
@@ -265,7 +312,7 @@ def load_entity_relationships(
     return relationships
 
 
-def query_load_balancers(
+def load_cartography_load_balancers(
     conn: Neo4jConnection,
     instance_id: str
 ) -> List[AWSLoadBalancer]:
@@ -321,7 +368,7 @@ def query_load_balancers(
     return load_balancers
 
 
-def query_all_instance_load_balancers(
+def load_cartography_all_instance_load_balancers(
     conn: Neo4jConnection,
     instance_ids: List[str]
 ) -> Dict[str, List[AWSLoadBalancer]]:
@@ -339,7 +386,7 @@ def query_all_instance_load_balancers(
 
     result: Dict[str, List[AWSLoadBalancer]] = {}
     for instance_id in instance_ids:
-        lbs = query_load_balancers(conn, instance_id)
+        lbs = load_cartography_load_balancers(conn, instance_id)
         if lbs:
             result[instance_id] = lbs
 
@@ -355,7 +402,7 @@ def arn_to_name(arn: str) -> str:
     return arn
 
 
-def load_instance_details(
+def load_cartography_instance_details(
     conn: Neo4jConnection,
     instance_id: str
 ) -> Dict[str, Any]:
@@ -472,7 +519,7 @@ def load_instance_details(
     }
 
 
-def load_vpc_overview_data(
+def load_cartography_vpc_overview_data(
     conn: Neo4jConnection,
     account_id: str
 ) -> Dict[str, Dict[str, Any]]:
@@ -742,7 +789,7 @@ def load_vpc_overview_data(
     return result
 
 
-def load_resource_overview_data(
+def load_cartography_resource_overview_data(
     conn: Neo4jConnection,
     account_id: str
 ) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
@@ -891,6 +938,46 @@ def load_resource_overview_data(
             'resource_size': record.get('resource_size'),
             'resource_type': record.get('resource_type'),
             'state': record.get('state'),
+            'vpc_id': record.get('vpc_id'),
+        })
+
+    # =============================================================================
+    # ECS Clusters
+    # =============================================================================
+    ecs_query = """
+    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)
+    OPTIONAL MATCH (ecs)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    OPTIONAL MATCH (ecs)-[:TAGGED]->(t:AWSTag {key: 'Name'})
+    RETURN DISTINCT
+        coalesce(v.region, 'unknown') as region,
+        ecs.name as resource_id,
+        coalesce(t.value, ecs.name) as resource_name,
+        coalesce(ecs.status, 'ACTIVE') as resource_size,
+        'ECS Cluster' as resource_type,
+        v.vpcid as vpc_id
+    ORDER BY region, resource_name
+    """
+
+    ecs_results = conn.run_query(ecs_query, {"account_id": account_id})
+
+    for record in ecs_results:
+        region = record.get('region', 'unknown')
+        if region not in result:
+            result[region] = {
+                "instances": [],
+                "rds_instances": [],
+                "elasticache_clusters": [],
+                "elastic_ips": [],
+                "load_balancers": [],
+                "s3_buckets": [],
+            }
+
+        result[region]["ecs_clusters"] = result[region].get("ecs_clusters", [])
+        result[region]["ecs_clusters"].append({
+            'resource_id': record.get('resource_id'),
+            'resource_name': record.get('resource_name'),
+            'resource_size': record.get('resource_size'),
+            'resource_type': record.get('resource_type'),
             'vpc_id': record.get('vpc_id'),
         })
 

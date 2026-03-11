@@ -498,16 +498,16 @@ def build_networks_context(account_dir: Path, region: str = "us-east-1") -> Dict
     # Load data directly using cloudmapper_loader
     # account_dir is like account-data/outlogic
     from .cloudmapper_loader import (
-        load_vpcs, load_subnets, load_security_groups, load_instances,
-        load_ecs_clusters,
+        load_cloudmapper_vpcs, load_cloudmapper_subnets, load_cloudmapper_security_groups,
+        load_cloudmapper_instances, load_cloudmapper_ecs_clusters,
     )
 
     # Load all resources for this region
-    vpcs = load_vpcs(account_dir, region)
-    subnets = load_subnets(account_dir, region)
-    security_groups = load_security_groups(account_dir, region)
-    instances = load_instances(account_dir, region)
-    ecs_clusters = load_ecs_clusters(account_dir, region)
+    vpcs = load_cloudmapper_vpcs(account_dir, region)
+    subnets = load_cloudmapper_subnets(account_dir, region)
+    security_groups = load_cloudmapper_security_groups(account_dir, region)
+    instances = load_cloudmapper_instances(account_dir, region)
+    ecs_clusters = load_cloudmapper_ecs_clusters(account_dir, region)
 
     # Build VPCContext objects
     vpc_contexts: Dict[str, VPCContext] = {}
@@ -671,11 +671,11 @@ def build_instances_context(account_dir: Path, region: str = "us-east-1",
     Returns:
         Context dict with aws_instances list of enriched instance data
     """
-    from .cloudmapper_loader import load_instances, load_security_groups
-    from .cartography_loader import connect_to_neo4j, query_load_balancers
+    from .cloudmapper_loader import load_cloudmapper_instances, load_cloudmapper_security_groups
+    from .cartography_loader import connect_to_neo4j, load_cartography_load_balancers
 
-    instances_dict = load_instances(account_dir, region)
-    sg_lookup = load_security_groups(account_dir, region)
+    instances_dict = load_cloudmapper_instances(account_dir, region)
+    sg_lookup = load_cloudmapper_security_groups(account_dir, region)
 
     # Try to connect to Neo4j for load balancer data
     neo4j_conn = connect_to_neo4j(neo4j_uri)
@@ -700,7 +700,7 @@ def build_instances_context(account_dir: Path, region: str = "us-east-1",
         # Query load balancers from Neo4j (if available)
         load_balancers = []
         if neo4j_conn:
-            load_balancers = query_load_balancers(neo4j_conn, instance.instance_id)
+            load_balancers = load_cartography_load_balancers(neo4j_conn, instance.instance_id)
         instance_dict['load_balancers'] = [asdict(lb) for lb in load_balancers]
 
         # IAM role is already in the model
@@ -759,13 +759,16 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
         neo4j_uri: Neo4j connection URI for enriched data
     """
-    from .cloudmapper_loader import load_instances, load_vpcs, load_subnets, load_security_groups
-    from .cartography_loader import connect_to_neo4j, load_instance_details
+    from .cloudmapper_loader import (
+        load_cloudmapper_instances, load_cloudmapper_vpcs,
+        load_cloudmapper_subnets, load_cloudmapper_security_groups
+    )
+    from .cartography_loader import connect_to_neo4j, load_cartography_instance_details
 
-    instances_dict = load_instances(account_dir, region)
-    vpcs_dict = load_vpcs(account_dir, region)
-    subnets_dict = load_subnets(account_dir, region)
-    security_groups_dict = load_security_groups(account_dir, region)
+    instances_dict = load_cloudmapper_instances(account_dir, region)
+    vpcs_dict = load_cloudmapper_vpcs(account_dir, region)
+    subnets_dict = load_cloudmapper_subnets(account_dir, region)
+    security_groups_dict = load_cloudmapper_security_groups(account_dir, region)
 
     # Try to connect to Neo4j for enriched data
     neo4j_conn = connect_to_neo4j(neo4j_uri)
@@ -783,7 +786,7 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
         # Load Neo4j details if connection available
         neo4j_details = {}
         if neo4j_conn:
-            neo4j_details = load_instance_details(neo4j_conn, instance.instance_id)
+            neo4j_details = load_cartography_instance_details(neo4j_conn, instance.instance_id)
 
         # Build instance dict for diagram generation
         instance_dict = {
@@ -831,8 +834,8 @@ def build_vpc_overview_context(
     Returns:
         Context dict with vpcs_overview list of VPC overview data
     """
-    from .cloudmapper_loader import load_vpcs
-    from .cartography_loader import connect_to_neo4j, load_vpc_overview_data
+    from .cloudmapper_loader import load_cloudmapper_vpcs
+    from .cartography_loader import connect_to_neo4j, load_cartography_vpc_overview_data
 
     # Get all regions with data
     regions = []
@@ -845,7 +848,7 @@ def build_vpc_overview_context(
 
     if neo4j_conn and account_id:
         # Load VPC overview data from Neo4j, filtered by account
-        all_vpcs_data = load_vpc_overview_data(neo4j_conn, account_id)
+        all_vpcs_data = load_cartography_vpc_overview_data(neo4j_conn, account_id)
         neo4j_conn.close()
 
         return {
@@ -856,7 +859,7 @@ def build_vpc_overview_context(
         # Fallback: load from CloudMapper (limited data)
         all_vpcs_data = {}
         for region in regions:
-            vpcs_dict = load_vpcs(account_dir, region)
+            vpcs_dict = load_cloudmapper_vpcs(account_dir, region)
             for vpc_id, vpc in vpcs_dict.items():
                 if vpc_id not in all_vpcs_data:
                     all_vpcs_data[vpc_id] = {
@@ -979,7 +982,8 @@ def build_regions_context(account_dir: Path) -> Dict[str, Any]:
         Context dict with aws_regions list of regions with custom resources
     """
     from .cloudmapper_loader import (
-        load_vpcs, load_subnets, load_security_groups, load_instances,
+        load_cloudmapper_vpcs, load_cloudmapper_subnets,
+        load_cloudmapper_security_groups, load_cloudmapper_instances,
     )
 
     # Get all region directories
@@ -992,10 +996,10 @@ def build_regions_context(account_dir: Path) -> Dict[str, Any]:
 
     for region in sorted(regions):
         # Load resources for this region
-        vpcs_dict = load_vpcs(account_dir, region)
-        subnets_dict = load_subnets(account_dir, region)
-        security_groups_dict = load_security_groups(account_dir, region)
-        instances_dict = load_instances(account_dir, region)
+        vpcs_dict = load_cloudmapper_vpcs(account_dir, region)
+        subnets_dict = load_cloudmapper_subnets(account_dir, region)
+        security_groups_dict = load_cloudmapper_security_groups(account_dir, region)
+        instances_dict = load_cloudmapper_instances(account_dir, region)
 
         # Count custom resources (non-default)
         # VPCs: custom if is_default is False

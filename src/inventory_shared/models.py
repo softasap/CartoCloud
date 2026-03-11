@@ -365,6 +365,7 @@ class RegionResources:
     instances: List["EC2Instance"] = field(default_factory=list)
     rds_instances: List["RDSDatabase"] = field(default_factory=list)
     elasticache_clusters: List["ElastiCacheCluster"] = field(default_factory=list)
+    ecs_clusters: List["ECSCluster"] = field(default_factory=list)
     nat_gateways: List[ResourceOverviewNATGateway] = field(default_factory=list)
     elastic_ips: List["ElasticIP"] = field(default_factory=list)
     load_balancers: List["AWSLoadBalancer"] = field(default_factory=list)
@@ -375,9 +376,9 @@ class RegionResources:
         """Return total count of resources in this region."""
         return (
             len(self.instances) + len(self.rds_instances) +
-            len(self.elasticache_clusters) + len(self.nat_gateways) +
-            len(self.elastic_ips) + len(self.load_balancers) +
-            len(self.s3_buckets)
+            len(self.elasticache_clusters) + len(self.ecs_clusters) +
+            len(self.nat_gateways) + len(self.elastic_ips) +
+            len(self.load_balancers) + len(self.s3_buckets)
         )
 
 
