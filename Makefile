@@ -16,6 +16,12 @@ render-mermaid:
 	@echo "Rendering Mermaid diagrams to SVG..."
 	@find inventory_documentation -name "*.mmd" -exec sh -c 'mmd_file="$$1"; echo "Rendering $$mmd_file..."; mmdc -i "$${mmd_file}" -o "$${mmd_file%.mmd}.svg"' _ {} \;
 	@echo "Mermaid rendering complete."
+
+.PHONY: render-pdf
+render-pdf:
+	@echo "Rendering Markdown files to PDF..."
+	@find inventory_documentation -name "*.md" -exec sh -c 'md_file="$$1"; echo "Rendering $$md_file..."; md2pdf "$${md_file}"' _ {} \;
+	@echo "PDF rendering complete."
 install-pdfunite: #pdf merger
 	sudo apt-get install poppler-utils
 
