@@ -16,7 +16,6 @@ def write_instance_documentation(
     output_dir: Path,
     format_type: str = "both",
     neo4j_connected: bool = False,
-    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for EC2 instances in a VPC.
 
@@ -37,24 +36,30 @@ def write_instance_documentation(
     # PlantUML diagram
     if format_type in ('plantuml', 'both'):
         base_name = f"instances_{vpc_id}"
+        puml_file = output_dir / f"{base_name}.puml"
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        if render_plantuml_absolute_path_in_template_includes:
-            puml_path = (output_dir / f"{base_name}.puml").resolve()
-            lines.append(f"!include {puml_path}")
+        if puml_file.exists():
+            puml_content = puml_file.read_text()
+            lines.append(puml_content.rstrip())
         else:
-            lines.append(f"!include {base_name}.puml")
+            lines.append(f"# PlantUML file not found: {puml_file}")
         lines.append("```")
         lines.append("")
 
     # Mermaid diagram
     if format_type in ('mermaid', 'both'):
         base_name = f"instances_{vpc_id}"
+        mermaid_file = output_dir / f"{base_name}.mmd"
         lines.append("## Mermaid Diagram")
         lines.append("")
         lines.append("```mermaid")
-        lines.append(f"{{{{ include_file({base_name}.mmd) }}}}")
+        if mermaid_file.exists():
+            mermaid_content = mermaid_file.read_text()
+            lines.append(mermaid_content.rstrip())
+        else:
+            lines.append(f"# Mermaid file not found: {mermaid_file}")
         lines.append("```")
         lines.append("")
 
@@ -178,7 +183,6 @@ def write_ecs_documentation(
     output_dir: Path,
     format_type: str = "both",
     neo4j_connected: bool = False,
-    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for ECS cluster."""
     lines = []
@@ -193,23 +197,29 @@ def write_ecs_documentation(
     # Diagrams
     if format_type in ('plantuml', 'both'):
         base_name = f"ecs_{cluster_name}"
+        puml_file = output_dir / f"{base_name}.puml"
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        if render_plantuml_absolute_path_in_template_includes:
-            puml_path = (output_dir / f"{base_name}.puml").resolve()
-            lines.append(f"!include {puml_path}")
+        if puml_file.exists():
+            puml_content = puml_file.read_text()
+            lines.append(puml_content.rstrip())
         else:
-            lines.append(f"!include {base_name}.puml")
+            lines.append(f"# PlantUML file not found: {puml_file}")
         lines.append("```")
         lines.append("")
 
     if format_type in ('mermaid', 'both'):
         base_name = f"ecs_{cluster_name}"
+        mermaid_file = output_dir / f"{base_name}.mmd"
         lines.append("## Mermaid Diagram")
         lines.append("")
         lines.append("```mermaid")
-        lines.append(f"{{{{ include_file({base_name}.mmd) }}}}")
+        if mermaid_file.exists():
+            mermaid_content = mermaid_file.read_text()
+            lines.append(mermaid_content.rstrip())
+        else:
+            lines.append(f"# Mermaid file not found: {mermaid_file}")
         lines.append("```")
         lines.append("")
 
@@ -238,7 +248,6 @@ def write_eks_documentation(
     output_dir: Path,
     format_type: str = "both",
     neo4j_connected: bool = False,
-    render_plantuml_absolute_path_in_template_includes: bool = True,
 ) -> str:
     """Generate markdown documentation for EKS cluster."""
     lines = []
@@ -253,23 +262,29 @@ def write_eks_documentation(
     # Diagrams
     if format_type in ('plantuml', 'both'):
         base_name = f"eks_{cluster_name}"
+        puml_file = output_dir / f"{base_name}.puml"
         lines.append("## PlantUML Diagram")
         lines.append("")
         lines.append("```plantuml")
-        if render_plantuml_absolute_path_in_template_includes:
-            puml_path = (output_dir / f"{base_name}.puml").resolve()
-            lines.append(f"!include {puml_path}")
+        if puml_file.exists():
+            puml_content = puml_file.read_text()
+            lines.append(puml_content.rstrip())
         else:
-            lines.append(f"!include {base_name}.puml")
+            lines.append(f"# PlantUML file not found: {puml_file}")
         lines.append("```")
         lines.append("")
 
     if format_type in ('mermaid', 'both'):
         base_name = f"eks_{cluster_name}"
+        mermaid_file = output_dir / f"{base_name}.mmd"
         lines.append("## Mermaid Diagram")
         lines.append("")
         lines.append("```mermaid")
-        lines.append(f"{{{{ include_file({base_name}.mmd) }}}}")
+        if mermaid_file.exists():
+            mermaid_content = mermaid_file.read_text()
+            lines.append(mermaid_content.rstrip())
+        else:
+            lines.append(f"# Mermaid file not found: {mermaid_file}")
         lines.append("```")
         lines.append("")
 
