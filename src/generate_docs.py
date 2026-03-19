@@ -62,7 +62,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'all'],
+        choices=['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'ecs_clusters', 'all'],
         action='append',
         help='Documentation type(s) to generate. Can be specified multiple times. (default: all)'
     )
@@ -139,7 +139,7 @@ def main():
 
     # Expand 'all' to all types
     if 'all' in doc_types:
-        doc_types = ['organizations', 'regions', 'networks', 'instances', 'vpc_overview']
+        doc_types = ['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'ecs_clusters']
 
     logger.info(f"Generating documentation types: {', '.join(doc_types)}")
     logger.info(f"Output directory: {output_dir}")
@@ -154,6 +154,7 @@ def main():
         render_instance_diagrams,
         render_regions_page,
         render_vpc_overview_pages,
+        render_ecs_cluster_pages,
     )
 
     # Generate each requested type
@@ -241,6 +242,37 @@ def main():
                 logger.info(f"✓ Generated vpc_overview pages and diagrams")
             except Exception as e:
                 logger.error(f"Failed to generate vpc_overview: {e}")
+
+        elif doc_type == 'ecs_clusters':
+            try:
+                # Get all regions with ECS clusters
+                from inventory_shared.cloudmapper_loader import load_cloudmapper_ecs_clusters
+
+                regions = []
+                for item in account_dir.iterdir():
+                    if item.is_dir() and not item.name.startswith('.'):
+                        regions.append(item.name)
+
+                # Generate ECS cluster documentation for each region
+                for region in regions:
+                    clusters_dict = load_cloudmapper_ecs_clusters(account_dir, region)
+                    if not clusters_dict:
+                        continue
+
+                    for cluster_name in clusters_dict.keys():
+                        render_ecs_cluster_pages(
+                            account_dir=account_dir,
+                            output_dir=output_dir,
+                            account_name=args.account,
+                            cluster_name=cluster_name,
+                            region=region,
+                            diagram_format=args.format,
+                            neo4j_uri=args.neo4j_uri,
+                        )
+
+                logger.info(f"✓ Generated ecs_clusters pages and diagrams")
+            except Exception as e:
+                logger.error(f"Failed to generate ecs_clusters: {e}")
 
     logger.info(f"\nDocumentation generated: {output_dir}")
     logger.info("Next steps:")

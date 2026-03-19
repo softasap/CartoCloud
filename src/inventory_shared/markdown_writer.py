@@ -183,8 +183,18 @@ def write_ecs_documentation(
     output_dir: Path,
     format_type: str = "both",
     neo4j_connected: bool = False,
+    enhanced_cluster_data = None
 ) -> str:
-    """Generate markdown documentation for ECS cluster."""
+    """Generate markdown documentation for ECS cluster.
+
+    Args:
+        account_data: Account data with basic cluster information
+        cluster_name: Name of ECS cluster
+        output_dir: Directory for diagram files
+        format_type: Diagram format ('plantuml', 'mermaid', or 'both')
+        neo4j_connected: Whether Neo4j connection is active
+        enhanced_cluster_data: Optional ECSClusterEnhanced object with services, containers, and load balancers
+    """
     lines = []
     cluster = account_data.ecs_clusters.get(cluster_name)
 
@@ -233,6 +243,66 @@ def write_ecs_documentation(
     lines.append(f"| Status | {cluster.status if cluster else 'UNKNOWN'} |")
     lines.append(f"| VPC | {cluster.vpc_id if cluster else 'N/A'} |")
     lines.append("")
+
+    # Enhanced data: Services
+    if enhanced_cluster_data and enhanced_cluster_data.services:
+        lines.append("## ECS Services")
+        lines.append("")
+        lines.append("| Service Name | Desired | Running | Pending | Launch Type | Task Definition | Status | Load Balancers |")
+        lines.append("|--------------|----------|----------|-----------|-------------|--------|----------------|")
+
+        for service in enhanced_cluster_data.services.values():
+            lbs = ', '.join(service.load_balancers) if service.load_balancers else 'N/A'
+            lines.append(
+                f"| `{service.service_name}` | {service.desired_count} | "
+                f"{service.running_count} | {service.pending_count} | "
+                f"{service.launch_type} | `{service.task_definition or 'N/A'}` | "
+                f"{service.status} | {lbs} |"
+            )
+        lines.append("")
+
+    # Enhanced data: Containers
+    if enhanced_cluster_data and enhanced_cluster_data.containers:
+        lines.append("## ECS Containers")
+        lines.append("")
+        lines.append("| Container Name | Service Name | Load Balancers |")
+        lines.append("|----------------|--------------|----------------|")
+
+        for container in enhanced_cluster_data.containers.values():
+            lbs = ', '.join(container.load_balancers) if container.load_balancers else 'N/A'
+            lines.append(
+                f"| `{container.container_name}` | `{container.service_name}` | {lbs} |"
+            )
+        lines.append("")
+
+    # Enhanced data: Load Balancers
+    if enhanced_cluster_data and enhanced_cluster_data.load_balancers:
+        lines.append("## Load Balancers")
+        lines.append("")
+        lines.append("| Load Balancer Name | Type | DNS Name | VPC ID | Subnets |")
+        lines.append("|-------------------|------|----------|---------|---------|")
+
+        for lb in enhanced_cluster_data.load_balancers.values():
+            subnets = ', '.join(lb.subnet_ids) if lb.subnet_ids else 'N/A'
+            lines.append(
+                f"| `{lb.name}` | {lb.lb_type} | `{lb.dns_name or 'N/A'}` | "
+                f"`{lb.vpc_id or 'N/A'}` | {subnets} |"
+            )
+        lines.append("")
+
+    # Enhanced data: Service to Load Balancer mapping
+    if enhanced_cluster_data and enhanced_cluster_data.services and enhanced_cluster_data.load_balancers:
+        lines.append("## Service to Load Balancer Mapping")
+        lines.append("")
+        lines.append("| Service Name | Load Balancers |")
+        lines.append("|--------------|----------------|")
+
+        for service in enhanced_cluster_data.services.values():
+            lbs = ', '.join(service.load_balancers) if service.load_balancers else 'None'
+            lines.append(
+                f"| `{service.service_name}` | {lbs} |"
+            )
+        lines.append("")
 
     lines.append("---")
     lines.append("")

@@ -1266,3 +1266,157 @@ def compute_resource_overview(
     )
 
     logger.info(f"Resource overview generated: {output_dir / 'resource_overview.md'}")
+
+
+# =============================================================================
+# ECS CLUSTER DOCUMENTATION
+# =============================================================================
+
+def build_ecs_cluster_context(
+    account_dir: Path,
+    cluster_name: str,
+    region: str = "us-east-1",
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> Dict[str, Any]:
+    """Build template context for ECS cluster page with enhanced data.
+
+    Loads basic cluster data from CloudMapper and enriches with
+    services, containers, and load balancers from Neo4j.
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        cluster_name: Name of ECS cluster
+        region: AWS region
+        neo4j_uri: Neo4j connection URI
+
+    Returns:
+        Context dict with cluster data including enhanced Neo4j information
+    """
+    from .cloudmapper_loader import load_cloudmapper_ecs_clusters
+    from .cartography_loader import connect_to_neo4j, load_cartography_ecs_cluster_enhanced
+
+    # Load basic cluster data from CloudMapper
+    clusters_dict = load_cloudmapper_ecs_clusters(account_dir, region)
+    cluster = clusters_dict.get(cluster_name)
+
+    if not cluster:
+        logger.warning(f"ECS cluster {cluster_name} not found in CloudMapper data")
+        return {
+            'cluster': None,
+            'enhanced_cluster': None,
+            'neo4j_connected': False,
+        }
+
+    # Try to connect to Neo4j for enhanced data
+    neo4j_conn = connect_to_neo4j(neo4j_uri)
+    enhanced_cluster = None
+    neo4j_connected = False
+
+    if neo4j_conn:
+        try:
+            enhanced_cluster = load_cartography_ecs_cluster_enhanced(neo4j_conn, cluster_name)
+            neo4j_connected = True
+        finally:
+            neo4j_conn.close()
+
+    return {
+        'cluster': cluster,
+        'enhanced_cluster': enhanced_cluster,
+        'neo4j_connected': neo4j_connected,
+        'region': region,
+    }
+
+
+def render_ecs_cluster_pages(
+    account_dir: Path,
+    output_dir: Path,
+    account_name: str,
+    cluster_name: str,
+    region: str = "us-east-1",
+    diagram_format: str = "both",
+    neo4j_uri: str = "bolt://localhost:7687"
+) -> None:
+    """Render ECS cluster page with enhanced documentation.
+
+    Generates comprehensive ECS cluster documentation including:
+    - Basic cluster attributes
+    - ECS services with task counts and launch types
+    - ECS containers with service associations
+    - Load balancers exposing containers
+    - Service to load balancer mappings
+    - PlantUML and Mermaid diagrams
+
+    Args:
+        account_dir: Path to account-data/{account}/ directory
+        output_dir: Base output directory for generated docs
+        account_name: AWS account name
+        cluster_name: Name of ECS cluster
+        region: AWS region
+        diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
+        neo4j_uri: Neo4j connection URI
+    """
+    from .diagrams import generate_ecs_cluster_plantuml, generate_ecs_cluster_mermaid
+    from .markdown_writer import write_ecs_documentation
+
+    # Build context with enhanced data
+    context = build_ecs_cluster_context(account_dir, cluster_name, region, neo4j_uri)
+
+    cluster = context.get('cluster')
+    enhanced_cluster = context.get('enhanced_cluster')
+    neo4j_connected = context.get('neo4j_connected', False)
+
+    if not cluster:
+        logger.warning(f"Skipping ECS cluster {cluster_name}: not found")
+        return
+
+    # Create cluster output directory: output_dir/region/ecs/cluster_name
+    cluster_dir = output_dir / region / 'ecs' / cluster_name
+    cluster_dir.mkdir(parents=True, exist_ok=True)
+
+    # Prepare cluster data for diagram generation
+    cluster_data = {
+        'cluster': cluster,
+        'services': enhanced_cluster.services if enhanced_cluster else {},
+        'containers': enhanced_cluster.containers if enhanced_cluster else {},
+        'load_balancers': enhanced_cluster.load_balancers if enhanced_cluster else {},
+    }
+
+    # Generate PlantUML diagram
+    if diagram_format in ('plantuml', 'both'):
+        plantuml_content = generate_ecs_cluster_plantuml(cluster_data)
+        plantuml_path = cluster_dir / f'ecs_{cluster_name}.puml'
+        with open(plantuml_path, 'w') as f:
+            f.write(plantuml_content)
+        logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+
+    # Generate Mermaid diagram
+    if diagram_format in ('mermaid', 'both'):
+        mermaid_content = generate_ecs_cluster_mermaid(cluster_data)
+        mermaid_path = cluster_dir / f'ecs_{cluster_name}.mmd'
+        with open(mermaid_path, 'w') as f:
+            f.write(mermaid_content)
+        logger.info(f"Generated Mermaid diagram: {mermaid_path}")
+
+    # Generate markdown documentation using markdown_writer
+    from .models import AccountData
+    account_data = AccountData(
+        account_name=account_name,
+        account_id='',  # Not needed for this function
+        ecs_clusters={cluster_name: cluster}
+    )
+
+    markdown_content = write_ecs_documentation(
+        account_data=account_data,
+        cluster_name=cluster_name,
+        output_dir=cluster_dir,
+        format_type=diagram_format,
+        neo4j_connected=neo4j_connected,
+        enhanced_cluster_data=enhanced_cluster
+    )
+
+    # Write markdown file
+    markdown_path = cluster_dir / f'ecs_{cluster_name}.md'
+    with open(markdown_path, 'w') as f:
+        f.write(markdown_content)
+
+    logger.info(f"Generated ECS cluster documentation: {markdown_path}")

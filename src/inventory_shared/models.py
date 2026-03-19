@@ -72,9 +72,25 @@ class ECSService:
     service_arn: str
     service_name: str
     cluster_arn: str
+    cluster_name: str
     desired_count: int = 0
-    launch_type: str = "EC2"
-    subnets: List[str] = field(default_factory=list)
+    running_count: int = 0
+    pending_count: int = 0
+    launch_type: str = "EC2"  # EC2, FARGATE
+    task_definition: str = ""
+    created_at: str = ""
+    status: str = "ACTIVE"
+    role_arn: str = ""
+    region: str = ""
+    load_balancers: List[str] = field(default_factory=list)  # Load balancer ARNs
+
+
+@dataclass
+class ECSContainer:
+    """ECS Container model."""
+    container_name: str
+    service_name: str = ""  # Derived from parent service
+    load_balancers: List[str] = field(default_factory=list)  # Load balancer ARNs
 
 
 @dataclass
@@ -129,6 +145,18 @@ class AWSLoadBalancer:
     vpc_id: str = ""
     subnet_ids: List[str] = field(default_factory=list)
     registered_instances: List[str] = field(default_factory=list)  # instance IDs
+
+
+@dataclass
+class ECSClusterEnhanced:
+    """Enhanced ECS Cluster model with services, containers, and load balancers."""
+    cluster_arn: str
+    cluster_name: str
+    status: str = "ACTIVE"
+    vpc_id: Optional[str] = None
+    services: Dict[str, ECSService] = field(default_factory=dict)
+    containers: Dict[str, ECSContainer] = field(default_factory=dict)
+    load_balancers: Dict[str, AWSLoadBalancer] = field(default_factory=dict)
 
 
 @dataclass

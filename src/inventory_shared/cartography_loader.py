@@ -8,7 +8,10 @@ Loads AWS resource data from Cartography's Neo4j database.
 import logging
 from typing import Any, Dict, List, Optional
 
-from .models import EKSCluster, EC2Instance, ECSCluster, AWSLoadBalancer, RDSDatabase, ElastiCacheCluster
+from .models import (
+    EKSCluster, EC2Instance, ECSCluster, AWSLoadBalancer,
+    RDSDatabase, ElastiCacheCluster, ECSService, ECSContainer, ECSClusterEnhanced
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1176,3 +1179,243 @@ def load_cartography_resource_overview_data(
         })
 
     return result
+
+
+# =============================================================================
+# ECS Cluster Enhancement Functions
+# =============================================================================
+
+def load_cartography_ecs_services(
+    conn: Neo4jConnection,
+    cluster_name: str
+) -> Dict[str, ECSService]:
+    """Load ECS services for a specific cluster from Cartography Neo4j.
+
+    Args:
+        conn: Active Neo4j connection
+        cluster_name: Name of ECS cluster
+
+    Returns:
+        Dict mapping service_name to ECSService object
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    query = """
+    MATCH (c:ECSCluster {name: $cluster_name})
+    OPTIONAL MATCH (c)-[:HAS_TASK]->(t:ECSTask)<-[:HAS_TASK]-(s:ECSService)
+    RETURN DISTINCT
+        s.arn as service_arn,
+        s.name as service_name,
+        c.arn as cluster_arn,
+        c.name as cluster_name,
+        s.desired_count as desired_count,
+        s.running_count as running_count,
+        s.pending_count as pending_count,
+        s.launch_type as launch_type,
+        s.task_definition as task_definition,
+        s.created_at as created_at,
+        s.status as status,
+        s.role_arn as role_arn
+    """
+
+    results = conn.run_query(query, {"cluster_name": cluster_name})
+    services = {}
+
+    for record in results:
+        service_name = record.get('service_name')
+        if service_name:
+            service = ECSService(
+                service_arn=record.get('service_arn', ''),
+                service_name=service_name,
+                cluster_arn=record.get('cluster_arn', ''),
+                cluster_name=record.get('cluster_name', ''),
+                desired_count=record.get('desired_count', 0),
+                running_count=record.get('running_count', 0),
+                pending_count=record.get('pending_count', 0),
+                launch_type=record.get('launch_type', 'EC2'),
+                task_definition=record.get('task_definition', ''),
+                created_at=record.get('created_at', ''),
+                status=record.get('status', 'ACTIVE'),
+                role_arn=record.get('role_arn', '')
+            )
+            services[service_name] = service
+
+    logger.info(f"Loaded {len(services)} ECS services for cluster {cluster_name}")
+    return services
+
+
+def load_cartography_ecs_containers(
+    conn: Neo4jConnection,
+    cluster_name: str
+) -> Dict[str, ECSContainer]:
+    """Load ECS containers for a cluster from Cartography Neo4j.
+
+    Traverses: ECSCluster -> ECSService -> ECSTask -> ECSContainer
+
+    Args:
+        conn: Active Neo4j connection
+        cluster_name: Name of ECS cluster
+
+    Returns:
+        Dict mapping container_name to ECSContainer object
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    # Query for containers with their parent services and load balancers
+    query = """
+    MATCH (c:ECSCluster {name: $cluster_name})
+    OPTIONAL MATCH (c)-[:HAS_TASK]->(t:ECSTask)<-[:HAS_TASK]-(s:ECSService)
+    OPTIONAL MATCH (s)-[:HAS_TASK]->(t2:ECSTask)
+    OPTIONAL MATCH (t2)-[:HAS_CONTAINER]->(container:ECSContainer)
+    OPTIONAL MATCH (lb:LoadBalancerV2)-[:EXPOSE]->(container)
+    RETURN DISTINCT
+        container.name as container_name,
+        s.name as service_name,
+        collect(DISTINCT lb.name) as load_balancers
+    """
+
+    results = conn.run_query(query, {"cluster_name": cluster_name})
+    containers = {}
+
+    for record in results:
+        container_name = record.get('container_name')
+        if container_name:
+            container = ECSContainer(
+                container_name=container_name,
+                service_name=record.get('service_name', ''),
+                load_balancers=record.get('load_balancers', [])
+            )
+            containers[container_name] = container
+
+    logger.info(f"Loaded {len(containers)} ECS containers for cluster {cluster_name}")
+    return containers
+
+
+def load_cartography_load_balancers_for_cluster(
+    conn: Neo4jConnection,
+    cluster_name: str
+) -> Dict[str, AWSLoadBalancer]:
+    """Load load balancers that expose containers in a specific ECS cluster.
+
+    Finds LoadBalancerV2 nodes that have EXPOSE relationships to ECS containers
+    that belong to services in specified cluster.
+
+    Args:
+        conn: Active Neo4j connection
+        cluster_name: Name of ECS cluster
+
+    Returns:
+        Dict mapping load_balancer_name to AWSLoadBalancer object
+    """
+    if not conn or not conn.connected:
+        return {}
+
+    query = """
+    MATCH (c:ECSCluster {name: $cluster_name})
+    OPTIONAL MATCH (c)-[:HAS_TASK]->(t:ECSTask)<-[:HAS_TASK]-(s:ECSService)
+    OPTIONAL MATCH (s)-[:HAS_TASK]->(t2:ECSTask)
+    OPTIONAL MATCH (t2)-[:HAS_CONTAINER]->(container:ECSContainer)
+    MATCH (lb:LoadBalancerV2)-[:EXPOSE]->(container)
+    OPTIONAL MATCH (lb)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    OPTIONAL MATCH (lb)-[:SUBNET]->(s:EC2Subnet)
+    RETURN DISTINCT
+        lb.arn as arn,
+        lb.name as name,
+        lb.dnsname as dns_name,
+        lb.type as lb_type,
+        lb.scheme as scheme,
+        v.vpcid as vpc_id,
+        collect(DISTINCT s.subnet_id) as subnet_ids
+    """
+
+    results = conn.run_query(query, {"cluster_name": cluster_name})
+    load_balancers = {}
+
+    for record in results:
+        name = record.get('name')
+        if name:
+            lb = AWSLoadBalancer(
+                arn=record.get('arn', ''),
+                name=name,
+                dns_name=record.get('dns_name', ''),
+                lb_type=record.get('lb_type', 'network'),
+                vpc_id=record.get('vpc_id', ''),
+                subnet_ids=record.get('subnet_ids', []),
+                registered_instances=[]  # ECS containers, not instances
+            )
+            load_balancers[name] = lb
+
+    logger.info(f"Loaded {len(load_balancers)} load balancers for cluster {cluster_name}")
+    return load_balancers
+
+
+def load_cartography_ecs_cluster_enhanced(
+    conn: Neo4jConnection,
+    cluster_name: str
+) -> Optional[ECSClusterEnhanced]:
+    """Load enhanced ECS cluster data with services, containers, and load balancers.
+
+    Combines basic cluster information with detailed services, containers,
+    and load balancer data for comprehensive documentation.
+
+    Args:
+        conn: Active Neo4j connection
+        cluster_name: Name of ECS cluster
+
+    Returns:
+        ECSClusterEnhanced object with all cluster data, or None if not found
+    """
+    if not conn or not conn.connected:
+        return None
+
+    # First, get basic cluster information
+    cluster_query = """
+    MATCH (ecs:ECSCluster {name: $cluster_name})
+    OPTIONAL MATCH (ecs)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc)
+    RETURN
+        ecs.arn as cluster_arn,
+        ecs.name as cluster_name,
+        ecs.status as status,
+        v.vpcid as vpc_id
+    """
+
+    cluster_results = conn.run_query(cluster_query, {"cluster_name": cluster_name})
+    if not cluster_results:
+        return None
+
+    cluster_record = cluster_results[0]
+
+    # Load services, containers, and load balancers
+    services = load_cartography_ecs_services(conn, cluster_name)
+    containers = load_cartography_ecs_containers(conn, cluster_name)
+    load_balancers = load_cartography_load_balancers_for_cluster(conn, cluster_name)
+
+    # Enrich services with load balancer information
+    for service_name, service in services.items():
+        # Find containers belonging to this service
+        service_containers = [
+            container for container in containers.values()
+            if container.service_name == service_name
+        ]
+        # Collect load balancers from containers
+        service_lbs = set()
+        for container in service_containers:
+            service_lbs.update(container.load_balancers)
+        service.load_balancers = list(service_lbs)
+
+    # Build enhanced cluster object
+    enhanced_cluster = ECSClusterEnhanced(
+        cluster_arn=cluster_record.get('cluster_arn', ''),
+        cluster_name=cluster_record.get('cluster_name', ''),
+        status=cluster_record.get('status', 'ACTIVE'),
+        vpc_id=cluster_record.get('vpc_id'),
+        services=services,
+        containers=containers,
+        load_balancers=load_balancers
+    )
+
+    logger.info(f"Loaded enhanced ECS cluster {cluster_name} with {len(services)} services, "
+                f"{len(containers)} containers, {len(load_balancers)} load balancers")
+    return enhanced_cluster

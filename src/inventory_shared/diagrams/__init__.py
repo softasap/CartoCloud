@@ -13,6 +13,7 @@ from .vpc import (
     generate_vpc_overview_mermaid,
 )
 from .instance import generate_instance_plantuml, generate_instance_mermaid
+from .ecs import generate_ecs_cluster_plantuml, generate_ecs_cluster_mermaid
 
 __all__ = [
     'generate_organization_plantuml',
@@ -23,4 +24,6 @@ __all__ = [
     'generate_vpc_overview_mermaid',
     'generate_instance_plantuml',
     'generate_instance_mermaid',
+    'generate_ecs_cluster_plantuml',
+    'generate_ecs_cluster_mermaid',
 ]
