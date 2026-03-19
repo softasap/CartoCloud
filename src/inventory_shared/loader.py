@@ -83,7 +83,7 @@ def load_account_data(
                 )
 
                 # Merge ECS clusters from Neo4j with CloudMapper data
-                neo4j_ecs = load_cartography_ecs_clusters(conn, account_data.account_id)
+                neo4j_ecs = load_cartography_ecs_clusters(conn, account_data.account_id, region)
                 for cluster_name, cluster in neo4j_ecs.items():
                     if cluster_name not in account_data.ecs_clusters:
                         account_data.ecs_clusters[cluster_name] = cluster

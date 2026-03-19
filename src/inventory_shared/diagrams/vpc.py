@@ -118,11 +118,12 @@ def generate_vpc_overview_plantuml(vpc_data: Dict[str, Any]) -> str:
             subnet_group.add_child(ec2)
 
         # Add Load Balancers as notes
-        for lb in subnet_data.get('load_balancers', []):
+        for idx, lb in enumerate(subnet_data.get('load_balancers', [])):
             lb_name = lb.get('name') or 'unknown'
-            lb_safe_id = _safe_id(f"lb_{lb_name[:20]}")
             lb_type = lb.get('type', 'unknown')
             lb_scheme = lb.get('scheme', 'unknown')
+            # Include type and index to ensure unique IDs for LBs with same name
+            lb_safe_id = _safe_id(f"lb_{lb_name[:15]}_{lb_type}_{idx}")
             lb_label = f"**Load Balancer**\\n{lb_name[:30]}\\n{lb_type}\\n{lb_scheme}"
             lb_note = Note(alias=lb_safe_id, label=lb_label)
             subnet_group.add_child(lb_note)
@@ -285,10 +286,11 @@ def generate_vpc_overview_mermaid(vpc_data: Dict[str, Any]) -> str:
             lines.append(f"            {inst_safe_id}[\"{inst_label}\"]")
 
         # Load Balancers
-        for lb in subnet_data.get('load_balancers', []):
+        for idx, lb in enumerate(subnet_data.get('load_balancers', [])):
             lb_name = lb.get('name') or 'unknown'
-            lb_safe_id = _safe_id(f"lb_{lb_name[:20]}")
             lb_type = lb.get('type', 'unknown')
+            # Include type and index to ensure unique IDs for LBs with same name
+            lb_safe_id = _safe_id(f"lb_{lb_name[:15]}_{lb_type}_{idx}")
             lb_label = f"⚖️ LB\\n{lb_name[:30]}\\n{lb_type}"
             lines.append(f"            {lb_safe_id}[\"{lb_label}\"]")
 

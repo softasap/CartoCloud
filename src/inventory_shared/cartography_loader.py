@@ -161,12 +161,17 @@ def load_cartography_eks_clusters(conn: Neo4jConnection, account_id: str) -> Dic
     return clusters
 
 
-def load_cartography_ecs_clusters(conn: Neo4jConnection, account_id: str) -> Dict[str, ECSCluster]:
+def load_cartography_ecs_clusters(
+    conn: Neo4jConnection,
+    account_id: str,
+    region: str | None = None
+) -> Dict[str, ECSCluster]:
     """Load ECS clusters from Cartography Neo4j.
 
     Args:
         conn: Active Neo4j connection
         account_id: AWS account ID to filter clusters
+        region: Optional AWS region to filter clusters
 
     Returns:
         Dict mapping cluster name to ECSCluster object
@@ -174,12 +179,21 @@ def load_cartography_ecs_clusters(conn: Neo4jConnection, account_id: str) -> Dic
     if not conn or not conn.connected:
         return {}
 
-    query = """
-    MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)
-    RETURN ecs.name as name, ecs.arn as arn, ecs.status as status
-    """
+    # Base query - filter by region if specified
+    if region:
+        query = """
+        MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)-[:MEMBER_OF_AWS_VPC]->(v:AWSVpc {region: $region})
+        RETURN ecs.name as name, ecs.arn as arn, ecs.status as status
+        """
+        params = {"account_id": account_id, "region": region}
+    else:
+        query = """
+        MATCH (a:AWSAccount {id: $account_id})-[:RESOURCE]->(ecs:ECSCluster)
+        RETURN ecs.name as name, ecs.arn as arn, ecs.status as status
+        """
+        params = {"account_id": account_id}
 
-    results = conn.run_query(query, {"account_id": account_id})
+    results = conn.run_query(query, params)
     clusters = {}
 
     for record in results:

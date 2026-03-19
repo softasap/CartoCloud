@@ -922,7 +922,27 @@ def render_vpc_overview_pages(
         total_rds = sum(len(dsg.get('rds_instances', [])) for dsg in db_subnet_groups)
         total_lb = sum(len(s.get('load_balancers', [])) for s in subnets_data.values())
 
-        # Render markdown page
+        # Generate diagrams FIRST to embed content in markdown
+        plantuml_content = ""
+        mermaid_content = ""
+
+        # Generate PlantUML diagram
+        if diagram_format in ('plantuml', 'both'):
+            plantuml_content = generate_vpc_overview_plantuml(vpc_data)
+            plantuml_path = vpc_dir / f'vpc_overview_{vpc_id}.puml'
+            with open(plantuml_path, 'w') as f:
+                f.write(plantuml_content)
+            logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+
+        # Generate Mermaid diagram
+        if diagram_format in ('mermaid', 'both'):
+            mermaid_content = generate_vpc_overview_mermaid(vpc_data)
+            mermaid_path = vpc_dir / f'vpc_overview_{vpc_id}.mmd'
+            with open(mermaid_path, 'w') as f:
+                f.write(mermaid_content)
+            logger.info(f"Generated Mermaid diagram: {mermaid_path}")
+
+        # Render markdown page with embedded diagram content
         page_context = {
             'account_name': account_name,
             'vpc_id': vpc_id,
@@ -939,6 +959,8 @@ def render_vpc_overview_pages(
             'total_instances': total_instances,
             'total_rds': total_rds,
             'total_lb': total_lb,
+            'plantuml_content': plantuml_content,
+            'mermaid_content': mermaid_content,
             'generation_time': __import__('datetime').datetime.now().isoformat(),
         }
 
@@ -947,22 +969,6 @@ def render_vpc_overview_pages(
             page_context,
             vpc_dir / f'{vpc_id}.md'
         )
-
-        # Generate PlantUML diagram
-        if diagram_format in ('plantuml', 'both'):
-            plantuml = generate_vpc_overview_plantuml(vpc_data)
-            plantuml_path = vpc_dir / f'vpc_overview_{vpc_id}.puml'
-            with open(plantuml_path, 'w') as f:
-                f.write(plantuml)
-            logger.info(f"Generated PlantUML diagram: {plantuml_path}")
-
-        # Generate Mermaid diagram
-        if diagram_format in ('mermaid', 'both'):
-            mermaid = generate_vpc_overview_mermaid(vpc_data)
-            mermaid_path = vpc_dir / f'vpc_overview_{vpc_id}.mmd'
-            with open(mermaid_path, 'w') as f:
-                f.write(mermaid)
-            logger.info(f"Generated Mermaid diagram: {mermaid_path}")
 
 
 # =============================================================================

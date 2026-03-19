@@ -17,10 +17,21 @@ render-mermaid:
 	@find inventory_documentation -name "*.mmd" -exec sh -c 'mmd_file="$$1"; echo "Rendering $$mmd_file..."; mmdc -i "$${mmd_file}" -o "$${mmd_file%.mmd}.svg"' _ {} \;
 	@echo "Mermaid rendering complete."
 
+FOLDER ?=
 .PHONY: render-pdf
 render-pdf:
 	@echo "Rendering Markdown files to PDF..."
-	@find inventory_documentation -name "*.md" -exec sh -c 'md_file="$$1"; echo "Rendering $$md_file..."; md2pdf "$${md_file}"' _ {} \;
+ifeq ($(FOLDER),)
+	@find inventory_documentation -name "*.md" | while read -r md_file; do \
+		echo "Rendering $$md_file..."; \
+		md2pdf "$$md_file"; \
+	done
+else
+	@find "inventory_documentation/$(FOLDER)" -name "*.md" | while read -r md_file; do \
+		echo "Rendering $$md_file..."; \
+		md2pdf "$$md_file"; \
+	done
+endif
 	@echo "PDF rendering complete."
 install-pdfunite: #pdf merger
 	sudo apt-get install poppler-utils
@@ -38,3 +49,40 @@ install-md-generation:
 	pipx-install  pandoc-plantuml-filter
 	npm install -g @mermaid-js/mermaid-cli
 	sudo apt install texlive-xetex
+
+.PHONY: generate_docs
+generate_docs:
+	@echo "Select an account:"
+	@local_account=$$(jq -r '.accounts[].name' config.json | fzf); \
+	if [ -n "$$local_account" ]; then \
+		echo "Generating docs for account: $$local_account"; \
+		python generate_inventory_docs.py --account "$$local_account" --type ecs --neo4j-uri bolt://localhost:7687; \
+	else \
+		echo "No account selected"; \
+	fi
+
+.PHONY: generate_summary_pdf
+generate_summary_pdf:
+	@echo "Select an account:"
+	@local_account=$$(jq -r '.accounts[].name' config.json | fzf); \
+	if [ -n "$$local_account" ]; then \
+		echo "Generating PDFs for account: $$local_account"; \
+		python generate_inventory_pdf.py --account "$$local_account"; \
+	else \
+		echo "No account selected"; \
+	fi
+
+.PHONY: generate_pdf_pages
+generate_pdf_pages:
+	@echo "Select an account:"
+	@local_account=$$(jq -r '.accounts[].name' config.json | fzf); \
+	if [ -n "$$local_account" ]; then \
+		echo "Generating PDF pages for account: $$local_account"; \
+		find "inventory_documentation/$$local_account" -name "*.md" | while read -r md_file; do \
+			echo "Rendering $$md_file..."; \
+			md2pdf "$$md_file"; \
+		done; \
+		echo "PDF rendering complete for account: $$local_account"; \
+	else \
+		echo "No account selected"; \
+	fi
