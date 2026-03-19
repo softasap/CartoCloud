@@ -312,7 +312,10 @@ def write_ecs_documentation(
     return "\n".join(lines)
 
 
-def write_eks_documentation(
+    return "\n".join(lines)
+
+
+def write_ecs_cluster_template(
     account_data: AccountData,
     cluster_name: str,
     output_dir: Path,

@@ -1,0 +1,89 @@
+{% import "base/layout.md" as layout with context -%}
+
+{{ layout.page_header("ECS Cluster: " + cluster_name, account_name) }}
+
+## Cluster Attributes
+
+| Attribute | Value |
+|-----------|-------|
+| Name | {{ cluster_name }} |
+| ARN | `{{ cluster.cluster_arn }}` |
+| Status | {{ cluster.status }} |
+| VPC | {{ cluster.vpc_id | default('N/A') }} |
+
+---
+
+## Diagrams
+
+### PlantUML
+
+```plantuml
+{{ plantuml_content }}
+```
+
+### Mermaid
+
+```mermaid
+{{ mermaid_content }}
+```
+
+---
+
+{% if enhanced_cluster_data and enhanced_cluster_data.services %}
+## ECS Services
+
+| Service Name | Desired | Running | Pending | Launch Type | Task Definition | Status | Load Balancers |
+|--------------|----------|-----------|-------------|--------|----------------|
+{% for service in enhanced_cluster_data.services.values() %}
+| `{{ service.service_name }}` | {{ service.desired_count }} | {{ service.running_count }} | {{ service.pending_count }} | {{ service.launch_type }} | `{{ service.task_definition | default('N/A') }}` | {{ service.status }} | {{ ', '.join(service.load_balancers) if service.load_balancers else 'N/A' }} |
+{% endfor %}
+
+{% endif %}
+
+{% if enhanced_cluster_data and enhanced_cluster_data.containers %}
+## ECS Containers
+
+| Container Name | Service Name | Load Balancers |
+|----------------|--------------|----------------|
+{% for container in enhanced_cluster_data.containers.values() %}
+| `{{ container.container_name }}` | `{{ container.service_name }}` | {{ ', '.join(container.load_balancers) if container.load_balancers else 'N/A' }} |
+{% endfor %}
+
+{% endif %}
+
+{% if enhanced_cluster_data and enhanced_cluster_data.load_balancers %}
+## Load Balancers
+
+| Load Balancer Name | Type | DNS Name | VPC ID | Subnets |
+|-------------------|------|----------|---------|---------|
+{% for lb in enhanced_cluster_data.load_balancers.values() %}
+| `{{ lb.name }}` | {{ lb.lb_type }} | `{{ lb.dns_name | default('N/A') }}` | `{{ lb.vpc_id | default('N/A') }}` | {{ ', '.join(lb.subnet_ids) if lb.subnet_ids else 'N/A' }} |
+{% endfor %}
+
+{% endif %}
+
+{% if enhanced_cluster_data and enhanced_cluster_data.services and enhanced_cluster_data.load_balancers %}
+## Service to Load Balancer Mapping
+
+| Service Name | Load Balancers |
+|--------------|----------------|
+{% for service in enhanced_cluster_data.services.values() %}
+| `{{ service.service_name }}` | {{ ', '.join(service.load_balancers) if service.load_balancers else 'N/A' }} |
+{% endfor %}
+
+{% endif %}
+
+{% if neo4j_connected %}
+## Additional Information
+
+### Network Configuration
+
+| Type | IDs |
+|------|-----|
+| VPC | {{ cluster.vpc_id | default('N/A') }} |
+
+{% endif %}
+
+---
+
+{{ layout.page_footer() }}

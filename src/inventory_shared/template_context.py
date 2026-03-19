@@ -1336,7 +1336,7 @@ def render_ecs_cluster_pages(
     diagram_format: str = "both",
     neo4j_uri: str = "bolt://localhost:7687"
 ) -> None:
-    """Render ECS cluster page with enhanced documentation.
+    """Render ECS cluster page with enhanced documentation using Jinja2 templates.
 
     Generates comprehensive ECS cluster documentation including:
     - Basic cluster attributes
@@ -1356,7 +1356,6 @@ def render_ecs_cluster_pages(
         neo4j_uri: Neo4j connection URI
     """
     from .diagrams import generate_ecs_cluster_plantuml, generate_ecs_cluster_mermaid
-    from .markdown_writer import write_ecs_documentation
 
     # Build context with enhanced data
     context = build_ecs_cluster_context(account_dir, cluster_name, region, neo4j_uri)
@@ -1388,6 +1387,8 @@ def render_ecs_cluster_pages(
         with open(plantuml_path, 'w') as f:
             f.write(plantuml_content)
         logger.info(f"Generated PlantUML diagram: {plantuml_path}")
+    else:
+        plantuml_content = ''
 
     # Generate Mermaid diagram
     if diagram_format in ('mermaid', 'both'):
@@ -1396,8 +1397,10 @@ def render_ecs_cluster_pages(
         with open(mermaid_path, 'w') as f:
             f.write(mermaid_content)
         logger.info(f"Generated Mermaid diagram: {mermaid_path}")
+    else:
+        mermaid_content = ''
 
-    # Generate markdown documentation using markdown_writer
+    # Prepare template context with diagram content
     from .models import AccountData
     account_data = AccountData(
         account_name=account_name,
@@ -1405,18 +1408,24 @@ def render_ecs_cluster_pages(
         ecs_clusters={cluster_name: cluster}
     )
 
-    markdown_content = write_ecs_documentation(
-        account_data=account_data,
-        cluster_name=cluster_name,
-        output_dir=cluster_dir,
-        format_type=diagram_format,
-        neo4j_connected=neo4j_connected,
-        enhanced_cluster_data=enhanced_cluster
+    page_context = {
+        'account_name': account_name,
+        'account_data': account_data,
+        'cluster_name': cluster_name,
+        'cluster': cluster,
+        'enhanced_cluster_data': enhanced_cluster,
+        'neo4j_connected': neo4j_connected,
+        'plantuml_content': plantuml_content,
+        'mermaid_content': mermaid_content,
+        'region': region,
+        'generation_time': datetime.now().isoformat(),
+    }
+
+    # Render markdown page using Jinja2 template
+    render_template_to_file(
+        'pages/ecs_cluster.md.j2',
+        page_context,
+        cluster_dir / f'ecs_{cluster_name}.md'
     )
 
-    # Write markdown file
-    markdown_path = cluster_dir / f'ecs_{cluster_name}.md'
-    with open(markdown_path, 'w') as f:
-        f.write(markdown_content)
-
-    logger.info(f"Generated ECS cluster documentation: {markdown_path}")
+    logger.info(f"Generated ECS cluster documentation: {cluster_dir / f'ecs_{cluster_name}.md'}")
