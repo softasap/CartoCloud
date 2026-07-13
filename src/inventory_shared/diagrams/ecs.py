@@ -14,6 +14,14 @@ from typing import Dict, Any
 from ..models import ECSClusterEnhanced, ECSService, ECSContainer, AWSLoadBalancer
 
 
+def _make_safe_alias(identifier: str) -> str:
+    """Create a PlantUML-safe alias by replacing hyphens with underscores.
+
+    PlantUML aliases cannot contain hyphens - they cause parsing errors.
+    """
+    return identifier.replace("-", "_")
+
+
 def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
     """Generate PlantUML diagram for ECS cluster using the PlantUML builder.
 
@@ -26,7 +34,7 @@ def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
     from cartocloud.builders.plantuml.builder import DiagramBuilder
     from cartocloud.builders.plantuml.renderer import DiagramRenderer
     from cartocloud.builders.plantuml.links import LinkSpec
-    from cartocloud.builders.plantuml.stdlib.awslib20.containers.ecsanywhere import ECSAnywhere
+    from cartocloud.builders.plantuml.stdlib.awslib20.containers.elasticcontainerservice import ElasticContainerService
     from cartocloud.builders.plantuml.stdlib.awslib20.networkingcontentdelivery.elasticloadbalancingapplicationloadbalancer import ElasticLoadBalancingApplicationLoadBalancer
 
     cluster = cluster_data.get('cluster')
@@ -38,8 +46,8 @@ def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
     builder = DiagramBuilder(title=f"ECS Cluster: {cluster.cluster_name}")
 
     # Add cluster node
-    cluster_node = ECSAnywhere(
-        alias=f"cluster_{cluster.cluster_name}",
+    cluster_node = ElasticContainerService(
+        alias=_make_safe_alias(f"cluster_{cluster.cluster_name}"),
         label=cluster.cluster_name,
         techn=cluster.status
     )
@@ -48,27 +56,27 @@ def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
     # Add service nodes
     if services:
         for service_name, service in services.items():
-            service_node = ECSAnywhere(
-                alias=f"service_{service_name}",
+            service_node = ElasticContainerService(
+                alias=_make_safe_alias(f"service_{service_name}"),
                 label=service_name,
                 techn=service.status,
                 descr=f"{service.launch_type}"
             )
             builder.add(service_node)
             spec = LinkSpec(line_kind="solid", head_kind="arrow")
-            builder.link(f"cluster_{cluster.cluster_name}", f"service_{service_name}", spec)
+            builder.link(_make_safe_alias(f"cluster_{cluster.cluster_name}"), _make_safe_alias(f"service_{service_name}"), spec)
 
     # Add container nodes
     if containers:
         for container_name, container in containers.items():
-            container_node = ECSAnywhere(
-                alias=f"container_{container_name}",
+            container_node = ElasticContainerService(
+                alias=_make_safe_alias(f"container_{container_name}"),
                 label=container_name,
                 techn=""
             )
             builder.add(container_node)
             spec = LinkSpec(line_kind="solid", head_kind="arrow")
-            builder.link(f"service_{container.service_name}", f"container_{container_name}", spec)
+            builder.link(_make_safe_alias(f"service_{container.service_name}"), _make_safe_alias(f"container_{container_name}"), spec)
 
     # Add load balancer nodes and links
     if containers:
@@ -81,7 +89,7 @@ def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
                     lb = load_balancers.get(lb_arn)
                     if lb and lb.name not in added_lbs:
                         lb_node = ElasticLoadBalancingApplicationLoadBalancer(
-                            alias=f"lb_{lb.name}",
+                            alias=_make_safe_alias(f"lb_{lb.name}"),
                             label=lb.name,
                             techn=lb.lb_type,
                             descr=lb.dns_name
@@ -89,7 +97,7 @@ def generate_ecs_cluster_plantuml(cluster_data: Dict[str, Any]) -> str:
                         builder.add(lb_node)
                         added_lbs.add(lb.name)
                         spec = LinkSpec(line_kind="solid", head_kind="arrow")
-                        builder.link(f"container_{container_name}", f"lb_{lb.name}", spec)
+                        builder.link(_make_safe_alias(f"container_{container_name}"), _make_safe_alias(f"lb_{lb.name}"), spec)
 
     # Build and render diagram using DiagramRenderer
     diagram = builder.build()
@@ -116,25 +124,27 @@ def generate_ecs_cluster_mermaid(cluster_data: Dict[str, Any]) -> str:
     lines.append("")
 
     # Cluster node
-    lines.append(f"    cluster[\"🚀 ECS Cluster: {cluster.cluster_name}\\nStatus: {cluster.status}\"]")
+    lines.append(f"    {_make_safe_alias('cluster')}[\"🚀 ECS Cluster: {cluster.cluster_name}\\nStatus: {cluster.status}\"]")
     lines.append("")
 
     # Services
     if services:
         for service_name, service in services.items():
+            safe_id = _make_safe_alias(f"service_{service_name}")
             lines.append(
-                f"    service_{service_name}[\"📦 Service: {service_name}\\n"
+                f"    {safe_id}[\"📦 Service: {service_name}\\n"
                 f"Desired: {service.desired_count}\\nRunning: {service.running_count}\\n"
                 f"Type: {service.launch_type}\"]"
             )
-            lines.append(f"    cluster --> service_{service_name}")
+            lines.append(f"    {_make_safe_alias('cluster')} --> {safe_id}")
         lines.append("")
 
     # Containers with load balancers
     if containers:
         for container_name, container in containers.items():
-            lines.append(f"    container_{container_name}[\"📦 Container: {container_name}\"]")
-            lines.append(f"    cluster --> container_{container_name}")
+            safe_id = _make_safe_alias(f"container_{container_name}")
+            lines.append(f"    {safe_id}[\"📦 Container: {container_name}\"]")
+            lines.append(f"    {_make_safe_alias('cluster')} --> {safe_id}")
 
             # Add load balancers
             container_lbs = container.load_balancers
@@ -142,11 +152,12 @@ def generate_ecs_cluster_mermaid(cluster_data: Dict[str, Any]) -> str:
                 for lb_arn in container_lbs:
                     lb = load_balancers.get(lb_arn)
                     if lb:
+                        safe_lb_id = _make_safe_alias(f"lb_{lb.name}")
                         lines.append(
-                            f"    lb_{lb.name}[\"⚖️ Load Balancer: {lb.name}\\n"
+                            f"    {safe_lb_id}[\"⚖️ Load Balancer: {lb.name}\\n"
                             f"Type: {lb.lb_type}\\nDNS: {lb.dns_name}\"]"
                         )
-                        lines.append(f"    container_{container_name} --> lb_{lb.name}")
+                        lines.append(f"    {safe_id} --> {safe_lb_id}")
         lines.append("")
 
     lines.append("")

@@ -11,18 +11,17 @@ within their VPC, subnet, and security group network context.
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
 from inventory_shared.loader import load_account_data
 from inventory_shared.diagram_generators import (
     generate_instance_plantuml, generate_instance_mermaid,
-    generate_ecs_plantuml, generate_ecs_mermaid,
-    generate_eks_plantuml, generate_eks_mermaid
+    generate_ecs_plantuml, generate_ecs_mermaid
 )
 from inventory_shared.markdown_writer import (
-    write_instance_documentation, write_ecs_documentation,
-    write_eks_documentation
+    write_instance_documentation, write_ecs_documentation
 )
 from inventory_shared.template_context import (
     render_vpc_overview_pages, compute_resource_overview,
@@ -75,7 +74,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['instances', 'ecs', 'eks', 'vpc_overview', 'resource_overview', 'all'],
+        choices=['instances', 'ecs', 'vpc_overview', 'resource_overview', 'all'],
         default='all',
         help='Resource type to generate diagrams for (default: all)'
     )
@@ -94,8 +93,26 @@ Examples:
 
     parser.add_argument(
         '--neo4j-uri',
-        default='bolt://localhost:7687',
-        help='Neo4j connection URI (default: bolt://localhost:7687)'
+        default=os.getenv('NEO4J_URI'),
+        help='Neo4j connection URI (overrides config.json, env: NEO4J_URI)'
+    )
+
+    parser.add_argument(
+        '--neo4j-database',
+        default=os.getenv('NEO4J_DATABASE'),
+        help='Neo4j database name (overrides config.json, env: NEO4J_DATABASE)'
+    )
+
+    parser.add_argument(
+        '--neo4j-username',
+        default=os.getenv('NEO4J_USERNAME'),
+        help='Neo4j username (overrides config.json, env: NEO4J_USERNAME)'
+    )
+
+    parser.add_argument(
+        '--neo4j-password',
+        default=os.getenv('NEO4J_PASSWORD'),
+        help='Neo4j password (overrides config.json, env: NEO4J_PASSWORD)'
     )
 
     parser.add_argument(
@@ -212,6 +229,9 @@ def main():
             account_dir=account_dir,
             use_neo4j=not args.no_neo4j,
             neo4j_uri=args.neo4j_uri,
+            neo4j_database=args.neo4j_database,
+            neo4j_username=args.neo4j_username,
+            neo4j_password=args.neo4j_password,
             region=region
         )
 
@@ -226,7 +246,23 @@ def main():
         # check if Neo4j has resources for this region
         if not has_resources and not args.no_neo4j:
             from inventory_shared.cartography_loader import connect_to_neo4j
-            conn = connect_to_neo4j(args.neo4j_uri)
+            from inventory_shared.config_loader import get_account_neo4j_config
+
+            if args.neo4j_uri:
+                conn = connect_to_neo4j(
+                    uri=args.neo4j_uri,
+                    database=args.neo4j_database or "neo4j",
+                    username=args.neo4j_username or "",
+                    password=args.neo4j_password or ""
+                )
+            else:
+                check_config = get_account_neo4j_config(args.account)
+                conn = connect_to_neo4j(
+                    uri=check_config.uri,
+                    database=check_config.database,
+                    username=check_config.username,
+                    password=check_config.password
+                )
             if conn and conn.connected:
                 try:
                     # Quick check for any resources in this region from Neo4j
@@ -250,9 +286,13 @@ def main():
 
         if not has_resources:
             logger.info(f"No resources found in region {region}, skipping")
-            # Remove empty region directory
+            # Remove empty region directory (ignore if not empty)
             if region_output_dir.exists():
-                region_output_dir.rmdir()
+                try:
+                    region_output_dir.rmdir()
+                except OSError:
+                    # Directory not empty, leave it alone
+                    pass
             continue
 
         # Track neo4j connection status
@@ -275,7 +315,10 @@ def main():
                     created_dirs.add('instances')
                 else:
                     # Remove empty instances directory
-                    instances_dir.rmdir()
+                    try:
+                        instances_dir.rmdir()
+                    except OSError:
+                        pass
             else:
                 logger.info("No EC2 instances found in this region")
 
@@ -290,24 +333,12 @@ def main():
                     created_dirs.add('ecs')
                 else:
                     # Remove empty ecs directory
-                    ecs_dir.rmdir()
+                    try:
+                        ecs_dir.rmdir()
+                    except OSError:
+                        pass
             else:
                 logger.info("No ECS clusters found in this region")
-
-        if resource_type in ('eks', 'all'):
-            if account_data.eks_clusters:
-                logger.info("Generating EKS cluster documentation...")
-                eks_dir = region_output_dir / 'eks'
-                eks_dir.mkdir(exist_ok=True)
-                if _generate_eks_docs(
-                    account_data, eks_dir, args.format, neo4j_connected
-                ):
-                    created_dirs.add('eks')
-                else:
-                    # Remove empty eks directory
-                    eks_dir.rmdir()
-            else:
-                logger.info("No EKS clusters found in this region")
 
         # VPC overview - processes all regions at once after region loop
         if resource_type == 'vpc_overview':
@@ -315,7 +346,7 @@ def main():
             pass
 
         # Clean up empty resource type directories
-        for dir_name in ['instances', 'ecs', 'eks']:
+        for dir_name in ['instances', 'ecs']:
             dir_path = region_output_dir / dir_name
             if dir_path.exists() and dir_name not in created_dirs:
                 # Only remove if empty (not just if not created this run)
@@ -343,7 +374,10 @@ def main():
             account_name=account_name,
             account_id=account_id,
             diagram_format=args.format,
-            neo4j_uri=args.neo4j_uri
+            neo4j_uri=args.neo4j_uri,
+            neo4j_database=args.neo4j_database,
+            neo4j_username=args.neo4j_username,
+            neo4j_password=args.neo4j_password
         )
         logger.info(f"VPC overview documentation generated: {vpc_output_dir / 'vpc_overview'}")
 
@@ -358,7 +392,10 @@ def main():
             output_dir=base_output_dir,
             account_name=account_name,
             account_id=account_id,
-            neo4j_uri=args.neo4j_uri
+            neo4j_uri=args.neo4j_uri,
+            neo4j_database=args.neo4j_database,
+            neo4j_username=args.neo4j_username,
+            neo4j_password=args.neo4j_password
         )
         logger.info(f"Resource overview documentation generated: {base_output_dir / 'resource_overview.md'}")
 
@@ -449,36 +486,6 @@ def _generate_ecs_docs(account_data, output_dir, format_type, neo4j_connected):
     logger.info(f"Generated documentation for {len(account_data.ecs_clusters)} ECS clusters")
     return files_created > 0
 
-
-def _generate_eks_docs(account_data, output_dir, format_type, neo4j_connected):
-    """Generate EKS diagrams and documentation.
-
-    Returns True if any files were created, False otherwise.
-    """
-    files_created = 0
-    for cluster_name, cluster in account_data.eks_clusters.items():
-        base_name = f"eks_{cluster_name}"
-
-        # Generate diagrams
-        if format_type in ('plantuml', 'both'):
-            plantuml = generate_eks_plantuml(account_data, cluster_name)
-            (output_dir / f"{base_name}.puml").write_text(plantuml)
-            files_created += 1
-
-        if format_type in ('mermaid', 'both'):
-            mermaid = generate_eks_mermaid(account_data, cluster_name)
-            (output_dir / f"{base_name}.mmd").write_text(mermaid)
-            files_created += 1
-
-        # Generate markdown documentation
-        markdown = write_eks_documentation(
-            account_data, cluster_name, output_dir, format_type, neo4j_connected
-        )
-        (output_dir / f"{base_name}.md").write_text(markdown)
-        files_created += 1
-
-    logger.info(f"Generated documentation for {len(account_data.eks_clusters)} EKS clusters")
-    return files_created > 0
 
 
 if __name__ == '__main__':

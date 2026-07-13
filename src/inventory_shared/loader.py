@@ -28,7 +28,10 @@ def load_account_data(
     account_name: str,
     account_dir: Path,
     use_neo4j: bool = True,
-    neo4j_uri: str = "bolt://localhost:7687",
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
     region: str = "us-east-1"
 ) -> AccountData:
     """Load all account data from CloudMapper and optionally Cartography.
@@ -37,7 +40,10 @@ def load_account_data(
         account_name: Name of the account
         account_dir: Path to account-data directory
         use_neo4j: Whether to attempt Cartography Neo4j connection
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
         region: AWS region to load data for
 
     Returns:
@@ -74,7 +80,23 @@ def load_account_data(
 
     # Load Cartography data if available and requested
     if use_neo4j:
-        conn = connect_to_neo4j(neo4j_uri)
+        if neo4j_uri is None:
+            from .config_loader import get_account_neo4j_config
+            neo4j_config = get_account_neo4j_config(account_name)
+            conn = connect_to_neo4j(
+                uri=neo4j_config.uri,
+                database=neo4j_config.database,
+                username=neo4j_config.username,
+                password=neo4j_config.password
+            )
+        else:
+            conn = connect_to_neo4j(
+                uri=neo4j_uri,
+                database=neo4j_database or "neo4j",
+                username=neo4j_username or "",
+                password=neo4j_password or ""
+            )
+
         if conn:
             try:
                 # Load EKS clusters (only available from Cartography)
@@ -118,28 +140,48 @@ def load_account_data(
 
 def enrich_with_cartography(
     cloudmapper_data: AccountData,
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None
 ) -> AccountData:
     """Enrich existing CloudMapper data with Cartography relationships.
 
     Args:
         cloudmapper_data: Existing AccountData from CloudMapper
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
 
     Returns:
         Enriched AccountData with Cartography additions
     """
-    conn = connect_to_neo4j(neo4j_uri)
+    if neo4j_uri is None:
+        from .config_loader import get_account_neo4j_config
+        neo4j_config = get_account_neo4j_config(cloudmapper_data.account_name)
+        conn = connect_to_neo4j(
+            uri=neo4j_config.uri,
+            database=neo4j_config.database,
+            username=neo4j_config.username,
+            password=neo4j_config.password
+        )
+    else:
+        conn = connect_to_neo4j(
+            uri=neo4j_uri,
+            database=neo4j_database or "neo4j",
+            username=neo4j_username or "",
+            password=neo4j_password or ""
+        )
+
     if not conn:
         return cloudmapper_data
 
     try:
-        # Add EKS clusters
         cloudmapper_data.eks_clusters = load_cartography_eks_clusters(
             conn, cloudmapper_data.account_id
         )
 
-        # Enrich instances with IAM roles
         load_cartography_instances_with_roles(
             conn, cloudmapper_data.account_id, cloudmapper_data.instances
         )

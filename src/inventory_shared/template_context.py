@@ -654,8 +654,48 @@ def render_network_diagrams(
 # INSTANCE DOCUMENTATION
 # =============================================================================
 
+def _resolve_neo4j_connection(
+    account_name: str | None = None,
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
+):
+    """Resolve Neo4j connection parameters using config.json as fallback.
+
+    Priority: explicit params > config.json account config > config.json global defaults.
+
+    Returns:
+        Neo4jConnection or None
+    """
+    from .cartography_loader import connect_to_neo4j
+
+    if neo4j_uri is not None:
+        return connect_to_neo4j(
+            uri=neo4j_uri,
+            database=neo4j_database or "neo4j",
+            username=neo4j_username or "",
+            password=neo4j_password or ""
+        )
+
+    if account_name:
+        from .config_loader import get_account_neo4j_config
+        cfg = get_account_neo4j_config(account_name)
+        return connect_to_neo4j(
+            uri=cfg.uri,
+            database=cfg.database,
+            username=cfg.username,
+            password=cfg.password
+        )
+
+    return connect_to_neo4j()
+
+
 def build_instances_context(account_dir: Path, region: str = "us-east-1",
-                            neo4j_uri: str = "bolt://localhost:7687") -> Dict[str, Any]:
+                            neo4j_uri: str | None = None,
+                            neo4j_database: str | None = None,
+                            neo4j_username: str | None = None,
+                            neo4j_password: str | None = None) -> Dict[str, Any]:
     """Build template context for instances page with connectivity.
 
     Loads EC2 instances from CloudMapper and enriches with:
@@ -666,19 +706,28 @@ def build_instances_context(account_dir: Path, region: str = "us-east-1",
     Args:
         account_dir: Path to account-data/{account}/ directory
         region: AWS region to load instances from
-        neo4j_uri: Neo4j connection URI for load balancer queries
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
 
     Returns:
         Context dict with aws_instances list of enriched instance data
     """
     from .cloudmapper_loader import load_cloudmapper_instances, load_cloudmapper_security_groups
-    from .cartography_loader import connect_to_neo4j, load_cartography_load_balancers
+    from .cartography_loader import load_cartography_load_balancers
 
     instances_dict = load_cloudmapper_instances(account_dir, region)
     sg_lookup = load_cloudmapper_security_groups(account_dir, region)
 
-    # Try to connect to Neo4j for load balancer data
-    neo4j_conn = connect_to_neo4j(neo4j_uri)
+    account_name = account_dir.name
+    neo4j_conn = _resolve_neo4j_connection(
+        account_name=account_name,
+        neo4j_uri=neo4j_uri,
+        neo4j_database=neo4j_database,
+        neo4j_username=neo4j_username,
+        neo4j_password=neo4j_password,
+    )
 
     # Enrich instances with connectivity info
     enriched_instances = []
@@ -723,7 +772,10 @@ def build_instances_context(account_dir: Path, region: str = "us-east-1",
 
 def render_instances_page(account_dir: Path, output_dir: Path,
                           account_name: str, region: str = "us-east-1",
-                          neo4j_uri: str = "bolt://localhost:7687") -> None:
+                          neo4j_uri: str | None = None,
+                          neo4j_database: str | None = None,
+                          neo4j_username: str | None = None,
+                          neo4j_password: str | None = None) -> None:
     """Render instances.md page with detailed instance information.
 
     Args:
@@ -731,9 +783,12 @@ def render_instances_page(account_dir: Path, output_dir: Path,
         output_dir: Base output directory for generated docs
         account_name: AWS account name
         region: AWS region
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
     """
-    context = build_instances_context(account_dir, region, neo4j_uri)
+    context = build_instances_context(account_dir, region, neo4j_uri, neo4j_database, neo4j_username, neo4j_password)
     context['account_name'] = account_name
 
     render_template_to_file('pages/instances.md.j2', context, output_dir / 'instances.md')
@@ -742,7 +797,10 @@ def render_instances_page(account_dir: Path, output_dir: Path,
 def render_instance_diagrams(account_dir: Path, output_dir: Path,
                              region: str = "us-east-1",
                              diagram_format: str = "both",
-                             neo4j_uri: str = "bolt://localhost:7687") -> None:
+                             neo4j_uri: str | None = None,
+                             neo4j_database: str | None = None,
+                             neo4j_username: str | None = None,
+                             neo4j_password: str | None = None) -> None:
     """Render instance connectivity diagrams (PlantUML and Mermaid).
 
     Generates per-instance diagrams showing:
@@ -757,21 +815,30 @@ def render_instance_diagrams(account_dir: Path, output_dir: Path,
         output_dir: Base output directory for generated docs
         region: AWS region
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
-        neo4j_uri: Neo4j connection URI for enriched data
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
     """
     from .cloudmapper_loader import (
         load_cloudmapper_instances, load_cloudmapper_vpcs,
         load_cloudmapper_subnets, load_cloudmapper_security_groups
     )
-    from .cartography_loader import connect_to_neo4j, load_cartography_instance_details
+    from .cartography_loader import load_cartography_instance_details
 
     instances_dict = load_cloudmapper_instances(account_dir, region)
     vpcs_dict = load_cloudmapper_vpcs(account_dir, region)
     subnets_dict = load_cloudmapper_subnets(account_dir, region)
     security_groups_dict = load_cloudmapper_security_groups(account_dir, region)
 
-    # Try to connect to Neo4j for enriched data
-    neo4j_conn = connect_to_neo4j(neo4j_uri)
+    account_name = account_dir.name
+    neo4j_conn = _resolve_neo4j_connection(
+        account_name=account_name,
+        neo4j_uri=neo4j_uri,
+        neo4j_database=neo4j_database,
+        neo4j_username=neo4j_username,
+        neo4j_password=neo4j_password,
+    )
 
     for instance in instances_dict.values():
         instance_dir = output_dir / 'instances' / instance.instance_id
@@ -818,7 +885,10 @@ def build_vpc_overview_context(
     account_dir: Path,
     account_name: str,
     account_id: str | None = None,
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> Dict[str, Any]:
     """Build template context for VPC overview pages.
 
@@ -829,13 +899,16 @@ def build_vpc_overview_context(
         account_dir: Path to account-data/{account}/ directory
         account_name: AWS account name
         account_id: AWS Account ID for filtering (e.g., "914269750698")
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
 
     Returns:
         Context dict with vpcs_overview list of VPC overview data
     """
     from .cloudmapper_loader import load_cloudmapper_vpcs
-    from .cartography_loader import connect_to_neo4j, load_cartography_vpc_overview_data
+    from .cartography_loader import load_cartography_vpc_overview_data
 
     # Get all regions with data
     regions = []
@@ -843,8 +916,13 @@ def build_vpc_overview_context(
         if item.is_dir() and not item.name.startswith('.'):
             regions.append(item.name)
 
-    # Try to connect to Neo4j for enriched data
-    neo4j_conn = connect_to_neo4j(neo4j_uri)
+    neo4j_conn = _resolve_neo4j_connection(
+        account_name=account_name,
+        neo4j_uri=neo4j_uri,
+        neo4j_database=neo4j_database,
+        neo4j_username=neo4j_username,
+        neo4j_password=neo4j_password,
+    )
 
     if neo4j_conn and account_id:
         # Load VPC overview data from Neo4j, filtered by account
@@ -887,7 +965,10 @@ def render_vpc_overview_pages(
     account_name: str,
     account_id: str | None = None,
     diagram_format: str = "both",
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> None:
     """Render VPC overview pages and diagrams.
 
@@ -899,9 +980,15 @@ def render_vpc_overview_pages(
         account_name: AWS account name
         account_id: AWS Account ID for filtering (e.g., "914269750698")
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
     """
-    context = build_vpc_overview_context(account_dir, account_name, account_id, neo4j_uri)
+    context = build_vpc_overview_context(
+        account_dir, account_name, account_id,
+        neo4j_uri, neo4j_database, neo4j_username, neo4j_password
+    )
     vpcs_data = context.get('vpcs_overview', [])
     neo4j_connected = context.get('neo4j_connected', False)
 
@@ -1157,7 +1244,10 @@ def build_resource_overview_context(
     account_dir: Path,
     account_name: str,
     account_id: str | None = None,
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> Dict[str, Any]:
     """Build template context for resource overview pages.
 
@@ -1168,7 +1258,10 @@ def build_resource_overview_context(
         account_dir: Path to account-data/{account}/ directory
         account_name: AWS account name
         account_id: AWS Account ID for filtering (e.g., "914269750698")
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
 
     Returns:
         Context dict with:
@@ -1176,10 +1269,15 @@ def build_resource_overview_context(
         - resources_by_region: dict mapping region to RegionResources dataclass
         - neo4j_connected: bool
     """
-    from .cartography_loader import connect_to_neo4j
     from .neo4j_queries import build_resource_overview
 
-    conn = connect_to_neo4j(neo4j_uri)
+    conn = _resolve_neo4j_connection(
+        account_name=account_name,
+        neo4j_uri=neo4j_uri,
+        neo4j_database=neo4j_database,
+        neo4j_username=neo4j_username,
+        neo4j_password=neo4j_password,
+    )
 
     if not conn or not conn.connected:
         logger.warning("Neo4j connection failed, resource overview requires Neo4j")
@@ -1228,7 +1326,10 @@ def compute_resource_overview(
     output_dir: Path,
     account_name: str,
     account_id: str | None = None,
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> None:
     """Render resource overview page with unified markdown table.
 
@@ -1239,10 +1340,14 @@ def compute_resource_overview(
         output_dir: Base output directory for generated docs
         account_name: AWS account name
         account_id: AWS Account ID for filtering (e.g., "914269750698")
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
     """
     context = build_resource_overview_context(
-        account_dir, account_name, account_id, neo4j_uri
+        account_dir, account_name, account_id,
+        neo4j_uri, neo4j_database, neo4j_username, neo4j_password
     )
 
     if not context.get('neo4j_connected'):
@@ -1276,7 +1381,10 @@ def build_ecs_cluster_context(
     account_dir: Path,
     cluster_name: str,
     region: str = "us-east-1",
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> Dict[str, Any]:
     """Build template context for ECS cluster page with enhanced data.
 
@@ -1287,15 +1395,17 @@ def build_ecs_cluster_context(
         account_dir: Path to account-data/{account}/ directory
         cluster_name: Name of ECS cluster
         region: AWS region
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
 
     Returns:
         Context dict with cluster data including enhanced Neo4j information
     """
     from .cloudmapper_loader import load_cloudmapper_ecs_clusters
-    from .cartography_loader import connect_to_neo4j, load_cartography_ecs_cluster_enhanced
+    from .cartography_loader import load_cartography_ecs_cluster_enhanced
 
-    # Load basic cluster data from CloudMapper
     clusters_dict = load_cloudmapper_ecs_clusters(account_dir, region)
     cluster = clusters_dict.get(cluster_name)
 
@@ -1307,8 +1417,14 @@ def build_ecs_cluster_context(
             'neo4j_connected': False,
         }
 
-    # Try to connect to Neo4j for enhanced data
-    neo4j_conn = connect_to_neo4j(neo4j_uri)
+    account_name = account_dir.name
+    neo4j_conn = _resolve_neo4j_connection(
+        account_name=account_name,
+        neo4j_uri=neo4j_uri,
+        neo4j_database=neo4j_database,
+        neo4j_username=neo4j_username,
+        neo4j_password=neo4j_password,
+    )
     enhanced_cluster = None
     neo4j_connected = False
 
@@ -1334,7 +1450,10 @@ def render_ecs_cluster_pages(
     cluster_name: str,
     region: str = "us-east-1",
     diagram_format: str = "both",
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
 ) -> None:
     """Render ECS cluster page with enhanced documentation using Jinja2 templates.
 
@@ -1353,12 +1472,17 @@ def render_ecs_cluster_pages(
         cluster_name: Name of ECS cluster
         region: AWS region
         diagram_format: Which diagram formats to generate ('plantuml', 'mermaid', 'both')
-        neo4j_uri: Neo4j connection URI
+        neo4j_uri: Neo4j connection URI (optional, uses config.json if None)
+        neo4j_database: Neo4j database name (optional, uses config.json if None)
+        neo4j_username: Neo4j username (optional, uses config.json if None)
+        neo4j_password: Neo4j password (optional, uses config.json if None)
     """
     from .diagrams import generate_ecs_cluster_plantuml, generate_ecs_cluster_mermaid
 
-    # Build context with enhanced data
-    context = build_ecs_cluster_context(account_dir, cluster_name, region, neo4j_uri)
+    context = build_ecs_cluster_context(
+        account_dir, cluster_name, region,
+        neo4j_uri, neo4j_database, neo4j_username, neo4j_password
+    )
 
     cluster = context.get('cluster')
     enhanced_cluster = context.get('enhanced_cluster')

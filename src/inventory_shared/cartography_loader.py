@@ -30,8 +30,17 @@ except ImportError:
 class Neo4jConnection:
     """Neo4j connection wrapper with graceful failure handling."""
 
-    def __init__(self, uri: str = "bolt://localhost:7687"):
+    def __init__(
+        self,
+        uri: str = "bolt://localhost:7687",
+        database: str = "neo4j",
+        username: str = "",
+        password: str = ""
+    ):
         self.uri = uri
+        self.database = database
+        self.username = username
+        self.password = password
         self.driver = None
         self.connected = False
 
@@ -42,11 +51,27 @@ class Neo4jConnection:
             return False
 
         try:
-            self.driver = GraphDatabase.driver(self.uri)
-            # Test connection
+            auth = None
+            if self.username:
+                auth = (self.username, self.password)
+
+            self.driver = GraphDatabase.driver(
+                self.uri,
+                auth=auth
+            )
+
             self.driver.verify_connectivity()
+
+            if self.database and self.database != "neo4j":
+                try:
+                    with self.driver.session(database=self.database) as session:
+                        session.run("RETURN 1 LIMIT 1")
+                except Exception as e:
+                    logger.warning(f"Database '{self.database}' not accessible: {e}")
+                    self.database = "neo4j"
+
             self.connected = True
-            logger.info(f"Connected to Neo4j at {self.uri}")
+            logger.info(f"Connected to Neo4j at {self.uri}, database: {self.database}")
             return True
         except Exception as e:
             logger.warning(f"Failed to connect to Neo4j at {self.uri}: {e}")
@@ -61,13 +86,20 @@ class Neo4jConnection:
             self.driver = None
             self.connected = False
 
-    def run_query(self, query: str, params: Dict[str, Any] | None = None) -> List[Dict[str, Any]]:
-        """Run a Cypher query and return results as list of dicts."""
+    def run_query(self, query: str, params: Dict[str, Any] | None = None, database: str | None = None) -> List[Dict[str, Any]]:
+        """Run a Cypher query and return results as list of dicts.
+
+        Args:
+            query: Cypher query string
+            params: Query parameters
+            database: Database to use (defaults to self.database)
+        """
         if not self.connected or not self.driver:
             return []
 
         try:
-            with self.driver.session() as session:
+            db = database or self.database
+            with self.driver.session(database=db) as session:
                 result = session.run(query, params or {})
                 return [record.data() for record in result]
         except Exception as e:
@@ -75,7 +107,12 @@ class Neo4jConnection:
             return []
 
 
-def connect_to_neo4j(uri: str = "bolt://localhost:7687") -> Optional[Neo4jConnection]:
+def connect_to_neo4j(
+    uri: str = "bolt://localhost:7687",
+    database: str = "neo4j",
+    username: str = "",
+    password: str = ""
+) -> Optional[Neo4jConnection]:
     """Create and return a Neo4j connection.
 
     Returns None if:
@@ -85,6 +122,9 @@ def connect_to_neo4j(uri: str = "bolt://localhost:7687") -> Optional[Neo4jConnec
 
     Args:
         uri: Neo4j connection URI
+        database: Database name (default: "neo4j")
+        username: Optional username for authentication
+        password: Optional password for authentication
 
     Returns:
         Neo4jConnection object if successful, None otherwise
@@ -97,7 +137,7 @@ def connect_to_neo4j(uri: str = "bolt://localhost:7687") -> Optional[Neo4jConnec
         logger.warning("Cannot connect: neo4j package not installed")
         return None
 
-    conn = Neo4jConnection(uri)
+    conn = Neo4jConnection(uri, database, username, password)
     if conn.connect():
         return conn
     return None

@@ -10,6 +10,7 @@ Replaces generate_inventory_docs.py with template-based approach.
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -81,8 +82,26 @@ Examples:
 
     parser.add_argument(
         '--neo4j-uri',
-        default='bolt://localhost:7687',
-        help='Neo4j connection URI (default: bolt://localhost:7687)'
+        default=os.getenv('NEO4J_URI'),
+        help='Neo4j connection URI (overrides config.json, env: NEO4J_URI)'
+    )
+
+    parser.add_argument(
+        '--neo4j-database',
+        default=os.getenv('NEO4J_DATABASE'),
+        help='Neo4j database name (overrides config.json, env: NEO4J_DATABASE)'
+    )
+
+    parser.add_argument(
+        '--neo4j-username',
+        default=os.getenv('NEO4J_USERNAME'),
+        help='Neo4j username (overrides config.json, env: NEO4J_USERNAME)'
+    )
+
+    parser.add_argument(
+        '--neo4j-password',
+        default=os.getenv('NEO4J_PASSWORD'),
+        help='Neo4j password (overrides config.json, env: NEO4J_PASSWORD)'
     )
 
     parser.add_argument(
@@ -218,6 +237,9 @@ def main():
                     account_name=args.account,
                     region=region,
                     neo4j_uri=args.neo4j_uri,
+                    neo4j_database=args.neo4j_database,
+                    neo4j_username=args.neo4j_username,
+                    neo4j_password=args.neo4j_password,
                 )
                 render_instance_diagrams(
                     account_dir=account_dir,
@@ -237,6 +259,9 @@ def main():
                     output_dir=output_dir,
                     account_id=account_id,
                     neo4j_uri=args.neo4j_uri,
+                    neo4j_database=args.neo4j_database,
+                    neo4j_username=args.neo4j_username,
+                    neo4j_password=args.neo4j_password,
                     diagram_format=args.format,
                 )
                 logger.info(f"✓ Generated vpc_overview pages and diagrams")
@@ -268,6 +293,9 @@ def main():
                             region=region,
                             diagram_format=args.format,
                             neo4j_uri=args.neo4j_uri,
+                            neo4j_database=args.neo4j_database,
+                            neo4j_username=args.neo4j_username,
+                            neo4j_password=args.neo4j_password,
                         )
 
                 logger.info(f"✓ Generated ecs_clusters pages and diagrams")

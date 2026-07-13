@@ -56,7 +56,7 @@ generate_docs:
 	@local_account=$$(jq -r '.accounts[].name' config.json | fzf); \
 	if [ -n "$$local_account" ]; then \
 		echo "Generating docs for account: $$local_account"; \
-		python generate_inventory_docs.py --account "$$local_account" --type ecs --neo4j-uri bolt://localhost:7687; \
+		python generate_inventory_docs.py --account "$$local_account"; \
 	else \
 		echo "No account selected"; \
 	fi
