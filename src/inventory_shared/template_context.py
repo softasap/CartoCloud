@@ -7,6 +7,7 @@ functions for generating markdown documentation and diagrams.
 """
 
 import logging
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ from .models import (
     AWSOrganization, AWSAccount,
     AWSLoadBalancer, RouteTable, NATGateway, InternetGateway,
     RDSDatabase, ElastiCacheCluster, VPCContext,
+    EnvironmentOverview,
 )
 from .cloudmapper_loader import parse_organization_data
 from .loader import load_account_data
@@ -1149,90 +1151,101 @@ def render_regions_page(account_dir: Path, output_dir: Path,
 # DIAGRAM VALIDATION
 # =============================================================================
 
-def validate_plantuml_syntax(plantuml_content: str) -> bool:
-    """Validate basic PlantUML syntax.
+@dataclass
+class ValidationResult:
+    """Result of a heuristic diagram-syntax check."""
+    ok: bool
+    reasons: List[str] = field(default_factory=list)
 
-    Performs basic validation checks:
-    - Matching @startuml/@enduml tags
-    - No obviously malformed lines
+
+def validate_plantuml_syntax(plantuml_content: str) -> ValidationResult:
+    """Heuristically validate PlantUML deployment-diagram syntax.
+
+    Checks: non-empty; exactly one ``@startuml`` before one ``@enduml``; and
+    globally balanced ``{}`` across the diagram body.
 
     Args:
         plantuml_content: PlantUML diagram source
 
     Returns:
-        True if syntax appears valid, False otherwise
+        ValidationResult with ``ok`` and, on failure, human-readable ``reasons``.
     """
     if not plantuml_content:
-        return False
+        return ValidationResult(False, ["empty content"])
 
-    lines = plantuml_content.strip().split('\n')
+    text = plantuml_content.strip()
+    start_idx = text.lower().find("@startuml")
+    end_idx = text.lower().find("@enduml")
+    if start_idx == -1 or end_idx == -1 or start_idx > end_idx:
+        return ValidationResult(False, ["missing or misordered @startuml/@enduml"])
 
-    # Check for start/end markers
-    has_start = any('@startuml' in line.lower() for line in lines)
-    has_end = any('@enduml' in line.lower() for line in lines)
+    body = text[start_idx:end_idx]
+    opens, closes = body.count("{"), body.count("}")
+    if opens != closes:
+        return ValidationResult(False, [f"unbalanced braces: {opens} open / {closes} close"])
 
-    if not (has_start and has_end):
-        return False
-
-    # Basic checks for common syntax errors
-    for line in lines:
-        line = line.strip()
-        # Skip empty lines and comments
-        if not line or line.startswith("!"):
-            continue
-        # Check for unbalanced braces in object definitions
-        if line.count('{') != line.count('}'):
-            # Allow single braces (start or end of block)
-            if line.count('{') > 1 or line.count('}') > 1:
-                return False
-
-    return True
+    return ValidationResult(True)
 
 
-def validate_mermaid_syntax(mermaid_content: str) -> bool:
-    """Validate basic Mermaid syntax.
+def validate_mermaid_syntax(mermaid_content: str) -> ValidationResult:
+    """Heuristically validate Mermaid flowchart syntax.
 
-    Performs basic validation checks:
-    - Valid graph type declaration
-    - No obviously malformed lines
+    Checks: non-empty; a ``flowchart|graph <dir>`` declaration on the first
+    non-comment line; and balanced ``subgraph``/``end``.
 
     Args:
         mermaid_content: Mermaid diagram source
 
     Returns:
-        True if syntax appears valid, False otherwise
+        ValidationResult with ``ok`` and, on failure, human-readable ``reasons``.
     """
     if not mermaid_content:
+        return ValidationResult(False, ["empty content"])
+
+    lines = [ln.strip() for ln in mermaid_content.strip().split("\n")]
+    decl_re = re.compile(r"^(flowchart|graph)\s+(TB|TD|BT|RL|LR)\b")
+    code_lines = [ln for ln in lines if ln and not ln.startswith("%%")]
+    if not code_lines or not decl_re.match(code_lines[0]):
+        return ValidationResult(False, ["missing 'flowchart/graph <dir>' declaration"])
+
+    subgraph_count = sum(1 for ln in lines if ln.startswith("subgraph "))
+    end_count = sum(1 for ln in lines if ln == "end")
+    if subgraph_count != end_count:
+        return ValidationResult(
+            False,
+            [f"unbalanced subgraph/end: {subgraph_count} subgraph / {end_count} end"],
+        )
+
+    return ValidationResult(True)
+
+
+def _validate_and_write_diagram(
+    content: str,
+    path: Path,
+    label: str,
+    validator,
+) -> bool:
+    """Validate a diagram then write it; skip + warn on validation failure (FR-011).
+
+    Args:
+        content: diagram source text
+        path: output file path
+        label: human label for logging (e.g. "PlantUML")
+        validator: callable(str) -> ValidationResult
+
+    Returns:
+        True if the file was written; False if it was skipped as invalid.
+    """
+    result = validator(content)
+    if not result.ok:
+        logger.warning(
+            f"Skipping invalid {label} diagram {path}: {', '.join(result.reasons)}"
+        )
         return False
-
-    lines = mermaid_content.strip().split('\n')
-
-    # Check for valid graph type declaration
-    valid_graph_types = ['graph TD', 'graph LR', 'graph TB', 'graph BT', 'graph RL', 'flowchart TD', 'flowchart LR', 'sequenceDiagram', 'classDiagram', 'stateDiagram-v2', 'erDiagram', 'pie']
-    has_graph_decl = False
-
-    for line in lines:
-        line = line.strip()
-        if line in valid_graph_types:
-            has_graph_decl = True
-            break
-
-    if not has_graph_decl:
-        return False
-
-    # Basic syntax checks
-    for line in lines:
-        # Skip empty lines and comments
-        if not line or line.startswith('%%'):
-            continue
-        # Check for basic node/connection patterns (very basic)
-        # This is a simple heuristic, not a full parser
-        if '-->' in line or '-.->' in line or '--' in line:
-            # Looks like a relationship
-            parts = line.split('-->')
-            if len(parts) == 2 and not all(p.strip() for p in parts):
-                return False
-
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(content)
+    logger.info(f"Generated {label} diagram: {out}")
     return True
 
 
@@ -1553,3 +1566,175 @@ def render_ecs_cluster_pages(
     )
 
     logger.info(f"Generated ECS cluster documentation: {cluster_dir / f'ecs_{cluster_name}.md'}")
+
+
+# =============================================================================
+# HIGH-LEVEL 4+1 DOCUMENTATION (highlevel_4p1 renderer)
+# =============================================================================
+
+def build_highlevel_4p1_context(
+    env: str,
+    project: str,
+    account_name: str,
+    account_dir: Path,
+    region: str | None = None,
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
+) -> EnvironmentOverview:
+    """Build the EnvironmentOverview for one env from the Cartography graph.
+
+    Resolves the Neo4j connection via config.json, loads the high-level view,
+    then best-effort enriches missing EC2 names from CloudMapper account-data
+    (FR-015). Never raises on a missing connection (returns an empty overview).
+    """
+    from .cartography_loader import load_highlevel_view
+
+    conn = _resolve_neo4j_connection(
+        account_name, neo4j_uri, neo4j_database, neo4j_username, neo4j_password,
+    )
+    try:
+        overview = load_highlevel_view(conn, env, project, region)
+    finally:
+        if conn:
+            conn.close()
+
+    _enrich_ec2_names_from_account_data(overview, account_dir, overview.region)
+    return overview
+
+
+def _enrich_ec2_names_from_account_data(
+    overview: EnvironmentOverview, account_dir: Path, region: str,
+) -> None:
+    """FR-015: fill missing EC2 Name tags from CloudMapper account-data (best-effort)."""
+    if not region or not Path(account_dir).exists():
+        return
+    try:
+        from .cloudmapper_loader import load_cloudmapper_instances
+        cm = load_cloudmapper_instances(Path(account_dir), region)
+    except Exception as e:  # noqa: BLE001 - best-effort enrichment
+        logger.debug(f"CloudMapper name enrichment skipped: {e}")
+        return
+    name_by_id = {
+        iid: (inst.tags.get("Name") or "")
+        for iid, inst in cm.items() if inst.tags.get("Name")
+    }
+    if not name_by_id:
+        return
+    for ec2 in _iter_all_ec2(overview):
+        if not ec2.tags.get("Name") and ec2.instance_id in name_by_id:
+            ec2.tags["Name"] = name_by_id[ec2.instance_id]
+
+
+def _iter_all_ec2(overview: EnvironmentOverview):
+    """Yield every EC2 instance in the overview (ASG members + standalone)."""
+    for asg in overview.autoscaling_groups:
+        yield from asg.members
+    yield from overview.standalone_instances
+
+
+def render_highlevel_4p1_pages(
+    env: str,
+    project: str,
+    account_name: str,
+    account_dir: Path,
+    output_dir: Path,
+    diagram_format: str = "both",
+    neo4j_uri: str | None = None,
+    neo4j_database: str | None = None,
+    neo4j_username: str | None = None,
+    neo4j_password: str | None = None,
+    run_summary: list | None = None,
+    overview: EnvironmentOverview | None = None,
+) -> dict:
+    """Render one high-level 4+1 document set for an environment (US1).
+
+    Generates PlantUML + Mermaid, validates each before writing (FR-011,
+    skip-invalid + report), renders the markdown page, and appends a per-env
+    summary to ``run_summary`` (FR-018). Empty environments get a notice (FR-016).
+    Pass ``overview`` to bypass the graph (used by tests / sparse-env paths).
+    """
+    from .diagrams.highlevel_4p1 import (
+        generate_highlevel_mermaid,
+        generate_highlevel_plantuml,
+    )
+
+    if overview is None:
+        overview = build_highlevel_4p1_context(
+            env, project, account_name, account_dir, None,
+            neo4j_uri, neo4j_database, neo4j_username, neo4j_password,
+        )
+    hl_dir = Path(output_dir) / "highlevel_4p1"
+    base = f"{env}-{project}-architecture"
+    summary = _new_run_summary(env, project, overview)
+
+    if overview.is_empty:
+        overview.notes.append("No high-level resources found for this Environment+Project.")
+        _render_highlevel_page(overview, account_name, hl_dir, base, "", "")
+        summary["notes"] = list(overview.notes)
+        _append_summary(run_summary, summary)
+        return summary
+
+    puml = generate_highlevel_plantuml(overview)
+    mmd = generate_highlevel_mermaid(overview)
+    if diagram_format in ("plantuml", "both"):
+        if _validate_and_write_diagram(puml, hl_dir / f"{base}.puml", "PlantUML", validate_plantuml_syntax):
+            summary["rendered"].append("plantuml")
+        else:
+            summary["invalid"].append("plantuml")
+    if diagram_format in ("mermaid", "both"):
+        if _validate_and_write_diagram(mmd, hl_dir / f"{base}.mmd", "Mermaid", validate_mermaid_syntax):
+            summary["rendered"].append("mermaid")
+        else:
+            summary["invalid"].append("mermaid")
+    _render_highlevel_page(overview, account_name, hl_dir, base, puml, mmd)
+    _append_summary(run_summary, summary)
+    return summary
+
+
+def _new_run_summary(env: str, project: str, overview: EnvironmentOverview) -> dict:
+    """Initialize a per-environment run-summary entry (FR-018)."""
+    return {
+        "environment": env,
+        "project": project,
+        "found": dict(overview.found_counts),
+        "rendered": [],
+        "invalid": [],
+        "notes": list(overview.notes),
+    }
+
+
+def _append_summary(run_summary: list | None, summary: dict) -> None:
+    """Append a summary entry to the shared run-summary list, if provided."""
+    if run_summary is not None:
+        run_summary.append(summary)
+
+
+def _render_highlevel_page(
+    overview: EnvironmentOverview,
+    account_name: str,
+    hl_dir: Path,
+    base: str,
+    plantuml_content: str,
+    mermaid_content: str,
+) -> None:
+    """Render the markdown page embedding both diagrams + textual summary."""
+    context = {
+        "account_name": account_name,
+        "environment": overview.environment,
+        "project": overview.project,
+        "region": overview.region,
+        "vpc": overview.vpc,
+        "internet_gateways": overview.internet_gateways,
+        "load_balancers": overview.load_balancers,
+        "autoscaling_groups": overview.autoscaling_groups,
+        "standalone_instances": overview.standalone_instances,
+        "databases": overview.databases,
+        "found_counts": overview.found_counts,
+        "notes": overview.notes,
+        "plantuml_content": plantuml_content,
+        "mermaid_content": mermaid_content,
+        "generation_time": datetime.now().isoformat(),
+    }
+    render_template_to_file("pages/highlevel_4p1.md.j2", context, hl_dir / f"{base}.md")

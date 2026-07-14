@@ -17,6 +17,13 @@ render-mermaid:
 	@find inventory_documentation -name "*.mmd" -exec sh -c 'mmd_file="$$1"; echo "Rendering $$mmd_file..."; mmdc -i "$${mmd_file}" -o "$${mmd_file%.mmd}.svg"' _ {} \;
 	@echo "Mermaid rendering complete."
 
+.PHONY: validate-diagrams
+validate-diagrams:
+	@echo "Validating generated diagrams via render (exit code = validity)..."
+	@find inventory_documentation -name "*.puml" -exec sh -c 'puml_file="$$1"; plantuml -tsvg "$${puml_file}" >/dev/null 2>&1 && echo "OK   $${puml_file}" || echo "FAIL $${puml_file}"' _ {} \;
+	@find inventory_documentation -name "*.mmd" -exec sh -c 'mmd_file="$$1"; mmdc -i "$${mmd_file}" -o "/tmp/$$(basename "$${mmd_file%.mmd}").svg" >/dev/null 2>&1 && echo "OK   $${mmd_file}" || echo "FAIL $${mmd_file}"' _ {} \;
+	@echo "Diagram validation complete."
+
 FOLDER ?=
 .PHONY: render-pdf
 render-pdf:
@@ -59,6 +66,22 @@ generate_docs:
 		python generate_inventory_docs.py --account "$$local_account"; \
 	else \
 		echo "No account selected"; \
+	fi
+
+.PHONY: generate_highlevel
+generate_highlevel:
+	@echo "Select an account:"
+	@local_account=$$(jq -r '.accounts[].name' config.json | fzf); \
+	if [ -z "$$local_account" ]; then echo "No account selected"; exit 1; fi; \
+	echo "Select an environment (Esc to render ALL configured environments for this account):"; \
+	local_env=$$(jq -r --arg a "$$local_account" '.accounts[] | select(.name==$$a) | .environments[]?.name' config.json | fzf); \
+	if [ -n "$$local_env" ]; then \
+		local_project=$$(jq -r --arg a "$$local_account" --arg e "$$local_env" '.accounts[] | select(.name==$$a) | .environments[] | select(.name==$$e) | .project' config.json); \
+		echo "Generating highlevel_4p1 for $$local_env / $$local_project (account: $$local_account)"; \
+		python src/generate_docs.py --account "$$local_account" --type highlevel_4p1 --environment "$$local_env" --project "$$local_project"; \
+	else \
+		echo "Generating highlevel_4p1 for all configured environments (account: $$local_account)"; \
+		python src/generate_docs.py --account "$$local_account" --type highlevel_4p1; \
 	fi
 
 .PHONY: generate_summary_pdf

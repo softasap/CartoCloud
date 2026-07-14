@@ -415,3 +415,51 @@ class ResourceOverview:
     """Container for resource overview data across all regions."""
     regions: List[RegionResources] = field(default_factory=list)
     neo4j_connected: bool = True
+
+
+# =============================================================================
+# High-level 4+1 view models (highlevel_4p1 renderer)
+#
+# These reuse the UNIFIED cloud models above (VPC, EC2Instance, RDSDatabase,
+# AWSLoadBalancer, InternetGateway) so every scenario represents cloud objects
+# with the same types. Only AutoScalingGroup (no unified model existed) and the
+# EnvironmentOverview aggregator are added here.
+# =============================================================================
+
+@dataclass
+class AutoScalingGroup:
+    """Auto Scaling Group with its member EC2 instances (unified model)."""
+    name: str
+    arn: str = ""
+    members: List[EC2Instance] = field(default_factory=list)
+
+
+@dataclass
+class EnvironmentOverview:
+    """High-level 4+1 view of one Environment; aggregates unified cloud models.
+
+    Drives both the PlantUML and Mermaid diagrams for the highlevel_4p1 renderer.
+    """
+    environment: str
+    project: str
+    region: str
+    vpc: Optional[VPC] = None
+    internet_gateways: List[InternetGateway] = field(default_factory=list)
+    load_balancers: List[AWSLoadBalancer] = field(default_factory=list)
+    autoscaling_groups: List[AutoScalingGroup] = field(default_factory=list)
+    standalone_instances: List[EC2Instance] = field(default_factory=list)
+    databases: List[RDSDatabase] = field(default_factory=list)
+    found_counts: Dict[str, int] = field(default_factory=dict)
+    notes: List[str] = field(default_factory=list)
+
+    @property
+    def is_empty(self) -> bool:
+        """True if no high-level objects were found for this environment."""
+        return not (
+            self.vpc
+            or self.internet_gateways
+            or self.load_balancers
+            or self.autoscaling_groups
+            or self.standalone_instances
+            or self.databases
+        )

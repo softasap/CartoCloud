@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Optional
 
 from .models import (
     EKSCluster, EC2Instance, ECSCluster, AWSLoadBalancer,
-    RDSDatabase, ElastiCacheCluster, ECSService, ECSContainer, ECSClusterEnhanced
+    RDSDatabase, ElastiCacheCluster, ECSService, ECSContainer, ECSClusterEnhanced,
+    EnvironmentOverview, AutoScalingGroup, VPC, InternetGateway,
 )
 
 logger = logging.getLogger(__name__)
@@ -1459,3 +1460,161 @@ def load_cartography_ecs_cluster_enhanced(
     logger.info(f"Loaded enhanced ECS cluster {cluster_name} with {len(services)} services, "
                 f"{len(containers)} containers, {len(load_balancers)} load balancers")
     return enhanced_cluster
+
+
+# =============================================================================
+# High-level 4+1 view (highlevel_4p1 renderer)
+#
+# Selects resources by Environment + Project tags (:TAGGED -> :AWSTag). Robust
+# to Cartography schema variance (constitution V): unions Database|RDSInstance
+# and AWSLoadBalancerV2|LoadBalancerV2 labels, resolves the no-TargetGroup
+# LB->compute hop, and recovers EC2 via ASG name (they carry no Environment tag).
+# =============================================================================
+
+def _fetch_hl_vpc_igw(
+    conn: Neo4jConnection, query: str, env: str, project: str
+) -> tuple[Optional[VPC], List[InternetGateway], str]:
+    """Fetch the tagged VPC + attached Internet Gateways for an env.
+
+    Returns ``(vpc, igws, region)`` where region is taken from the VPC record.
+    """
+    rows = conn.run_query(query, {"env": env, "project": project})
+    if not rows or not rows[0].get("vpc_id"):
+        return None, [], ""
+    first = rows[0]
+    vpc = VPC(vpc_id=first["vpc_id"], cidr_block=first.get("cidr") or "")
+    igws: List[InternetGateway] = []
+    for row in rows:
+        for igw_id in (row.get("igw_ids") or []):
+            if igw_id and not any(g.igw_id == igw_id for g in igws):
+                igws.append(InternetGateway(igw_id=igw_id))
+    return vpc, igws, first.get("region") or ""
+
+
+def _fetch_hl_databases(conn: Neo4jConnection, query: str, env: str, project: str) -> List[RDSDatabase]:
+    """Fetch RDS databases (union Database|RDSInstance label) for an env."""
+    rows = conn.run_query(query, {"env": env, "project": project})
+    return [
+        RDSDatabase(
+            db_instance_id=r.get("identifier") or "",
+            db_name=r.get("identifier") or "",
+            engine=r.get("engine") or "",
+            engine_version="",
+            instance_type="",
+            vpc_id="",
+            endpoint=r.get("endpoint") or "",
+        )
+        for r in rows
+        if r.get("identifier")
+    ]
+
+
+def _fetch_hl_load_balancers(conn: Neo4jConnection, query: str, env: str, project: str) -> List[AWSLoadBalancer]:
+    """Fetch load balancers + their EC2 target ids (no TargetGroup node)."""
+    rows = conn.run_query(query, {"env": env, "project": project})
+    return [
+        AWSLoadBalancer(
+            arn="",
+            name=r.get("name") or "",
+            dns_name=r.get("dns_name") or "",
+            lb_type=r.get("lb_type") or "network",
+            registered_instances=[t for t in (r.get("target_ids") or []) if t],
+        )
+        for r in rows
+        if r.get("name")
+    ]
+
+
+def _fetch_hl_asgs(conn: Neo4jConnection, query: str, env: str, project: str) -> List[AutoScalingGroup]:
+    """Fetch ASGs (matched by name prefix) with project-filtered member EC2."""
+    rows = conn.run_query(query, {"env": env})
+    grouped: Dict[str, List[EC2Instance]] = {}
+    for r in rows:
+        if not r.get("asg"):
+            continue
+        member_project = r.get("project")
+        if member_project and member_project != project:
+            continue  # FR-003: same Environment AND Project
+        ec2 = _row_to_ec2(r)
+        if ec2.state == "terminated":
+            continue  # FR-014: exclude terminal/stale, keep active+stopped
+        grouped.setdefault(r["asg"], []).append(ec2)
+    return [AutoScalingGroup(name=name, members=members)
+            for name, members in grouped.items() if members]
+
+
+def _fetch_hl_standalone(conn: Neo4jConnection, query: str, env: str, project: str) -> List[EC2Instance]:
+    """Fetch non-ASG EC2 instances in the env (recovered via Name/Environment tag)."""
+    rows = conn.run_query(query, {"env": env, "project": project})
+    instances = [_row_to_ec2(r) for r in rows if r.get("instance_id")]
+    return [ec2 for ec2 in instances if ec2.state != "terminated"]  # FR-014
+
+
+def _row_to_ec2(row: Dict[str, Any]) -> EC2Instance:
+    """Convert a query row to a unified EC2Instance (Name tag stored in tags)."""
+    name = row.get("name") or ""
+    tags = {"Name": name} if name else {}
+    return EC2Instance(
+        instance_id=row.get("instance_id") or "",
+        instance_type=row.get("instance_type") or "",
+        state=row.get("state") or "",
+        vpc_id="",
+        subnet_id="",
+        tags=tags,
+    )
+
+
+def load_highlevel_view(
+    conn: Optional[Neo4jConnection],
+    env: str,
+    project: str,
+    region: Optional[str] = None,
+) -> EnvironmentOverview:
+    """Assemble the high-level view of one Environment from the Cartography graph.
+
+    Returns an EnvironmentOverview (possibly empty) with found_counts populated.
+    If the connection is unavailable, returns an empty overview with a note.
+    """
+    from .neo4j_queries import (
+        HIGHLEVEL_ASG_QUERY,
+        HIGHLEVEL_DATABASE_QUERY,
+        HIGHLEVEL_LOADBALANCER_QUERY,
+        HIGHLEVEL_STANDALONE_QUERY,
+        HIGHLEVEL_VPC_IGW_QUERY,
+    )
+
+    if not conn or not conn.connected:
+        return EnvironmentOverview(
+            environment=env, project=project, region=region or "",
+            notes=["Neo4j connection unavailable; high-level view requires the graph"],
+        )
+
+    vpc, igws, vpc_region = _fetch_hl_vpc_igw(conn, HIGHLEVEL_VPC_IGW_QUERY, env, project)
+    databases = _fetch_hl_databases(conn, HIGHLEVEL_DATABASE_QUERY, env, project)
+    load_balancers = _fetch_hl_load_balancers(conn, HIGHLEVEL_LOADBALANCER_QUERY, env, project)
+    asgs = _fetch_hl_asgs(conn, HIGHLEVEL_ASG_QUERY, env, project)
+    standalone = _fetch_hl_standalone(conn, HIGHLEVEL_STANDALONE_QUERY, env, project)
+
+    found_counts = {
+        "vpc": 1 if vpc else 0,
+        "internet_gateways": len(igws),
+        "load_balancers": len(load_balancers),
+        "autoscaling_groups": len(asgs),
+        "asg_members": sum(len(a.members) for a in asgs),
+        "standalone_instances": len(standalone),
+        "databases": len(databases),
+    }
+    derived_region = vpc_region or region or ""
+
+    return EnvironmentOverview(
+        environment=env,
+        project=project,
+        region=derived_region,
+        vpc=vpc,
+        internet_gateways=igws,
+        load_balancers=load_balancers,
+        autoscaling_groups=asgs,
+        standalone_instances=standalone,
+        databases=databases,
+        found_counts=found_counts,
+    )
