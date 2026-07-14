@@ -74,7 +74,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['instances', 'ecs', 'vpc_overview', 'resource_overview', 'all'],
+        choices=['instances', 'ecs', 'vpc_overview', 'resource_overview', 'highlevel_4p1', 'all'],
         default='all',
         help='Resource type to generate diagrams for (default: all)'
     )
@@ -126,6 +126,18 @@ Examples:
         choices=['plantuml', 'mermaid', 'both'],
         default='both',
         help='Diagram format to generate (default: both)'
+    )
+
+    parser.add_argument(
+        '--environment',
+        default=None,
+        help='highlevel_4p1: render a single Environment tag value (bypasses config environments)'
+    )
+
+    parser.add_argument(
+        '--project',
+        default=None,
+        help='highlevel_4p1: Project tag value (required with --environment if config unset)'
     )
 
     return parser.parse_args()
@@ -412,6 +424,41 @@ def main():
             account_id=account_id
         )
         logger.info(f"Organizations documentation generated: {org_output_dir / 'organizations.md'}")
+
+    # Generate high-level 4+1 documentation (highlevel_4p1) — tag-driven, not per-region
+    if resource_type == 'highlevel_4p1':
+        logger.info("Generating highlevel_4p1 documentation...")
+        from inventory_shared.template_context import render_highlevel_4p1_pages
+        from inventory_shared.config_loader import get_highlevel_environments
+        if args.no_neo4j:
+            logger.error("highlevel_4p1 requires the Cartography Neo4j graph; cannot run with --no-neo4j.")
+        else:
+            if args.environment:
+                env_list = [{"name": args.environment, "project": args.project or "",
+                             "region": "", "account": args.account}]
+            else:
+                env_list = [{"name": e.name, "region": e.region, "account": e.account, "project": e.project}
+                            for e in get_highlevel_environments(account_name=args.account)]
+            hl_output_dir = Path(args.output_dir) / args.account
+            run_summary = []
+            for env in env_list:
+                project = env.get("project") or args.project or ""
+                if not project:
+                    logger.warning(f"Skipping environment {env['name']}: no project.")
+                    continue
+                render_highlevel_4p1_pages(
+                    env=env["name"], project=project, account_name=args.account,
+                    account_dir=account_dir, output_dir=hl_output_dir,
+                    diagram_format=args.format,
+                    neo4j_uri=args.neo4j_uri, neo4j_database=args.neo4j_database,
+                    neo4j_username=args.neo4j_username, neo4j_password=args.neo4j_password,
+                    run_summary=run_summary,
+                )
+            for s in run_summary:
+                logger.info(f"  {s['environment']}/{s['project']}: "
+                            f"found={s.get('found')} rendered={s.get('rendered')} "
+                            f"invalid={s.get('invalid')}")
+        logger.info(f"highlevel_4p1 documentation generated: {Path(args.output_dir) / args.account / 'highlevel_4p1'}")
 
     logger.info(f"All documentation generated: {Path(args.output_dir) / args.account}")
 

@@ -1,0 +1,98 @@
+{% import "base/layout.md" as layout with context -%}
+{{ layout.page_header("High-level 4+1 view: " + environment, account_name) }}
+
+**Environment**: `{{ environment }}`
+**Project**: `{{ project }}`
+{% if region -%}
+**Region**: `{{ region }}`
+{% endif %}
+
+---
+
+## Resource Summary
+
+| Object | Count |
+|--------|-------|
+| VPC | {{ 1 if vpc else 0 }} |
+| Internet Gateways | {{ internet_gateways | length }} |
+| Load Balancers | {{ load_balancers | length }} |
+| Auto Scaling Groups | {{ autoscaling_groups | length }} |
+| ASG member EC2 | {{ found_counts.get('asg_members', 0) }} |
+| Standalone EC2 | {{ standalone_instances | length }} |
+| RDS Databases | {{ databases | length }} |
+
+{% if notes -%}
+## Notes
+
+{% for note in notes -%}
+- {{ note }}
+{% endfor %}
+{% endif -%}
+
+{% if plantuml_content -%}
+---
+
+## Diagrams
+
+### PlantUML (primary)
+
+```plantuml
+{{ plantuml_content }}
+```
+
+### Mermaid (mirror)
+
+```mermaid
+{{ mermaid_content }}
+```
+{% endif %}
+
+---
+
+## Objects
+
+### VPC
+{% if vpc -%}
+- `{{ vpc.vpc_id }}` ({{ vpc.cidr_block }})
+{% else -%}
+- _no tagged VPC for this environment_
+{% endif %}
+
+### Internet Gateways
+{% for igw in internet_gateways -%}
+- `{{ igw.igw_id }}`
+{% else -%}
+- _none_
+{% endfor %}
+
+### Load Balancers
+{% for lb in load_balancers -%}
+- `{{ lb.name }}` ({{ lb.lb_type }}){% if lb.dns_name %} — {{ lb.dns_name }}{% endif %}
+{% else -%}
+- _none_
+{% endfor %}
+
+### Auto Scaling Groups
+{% for asg in autoscaling_groups -%}
+- `{{ asg.name }}` — {{ asg.members | length }} member(s)
+{% else -%}
+- _none_
+{% endfor %}
+
+### Standalone EC2
+{% for ec in standalone_instances -%}
+- `{{ ec.instance_id }}` ({{ ec.instance_type }}, {{ ec.state }})
+{% else -%}
+- _none_
+{% endfor %}
+
+### Databases
+{% for db in databases -%}
+- `{{ db.db_instance_id }}` ({{ db.engine }}){% if db.endpoint %} — {{ db.endpoint }}{% endif %}
+{% else -%}
+- _none_
+{% endfor %}
+
+---
+
+{{ layout.page_footer() }}

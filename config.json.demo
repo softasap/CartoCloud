@@ -4,7 +4,19 @@
             "id": "123456789012",
             "name": "demo",
             "default": true,
-            "profile": ""
+            "profile": "",
+            "environments": [
+                {
+                    "name": "prod-eu",
+                    "region": "eu-west-1",
+                    "project": "app"
+                },
+                {
+                    "name": "dev",
+                    "region": "eu-west-1",
+                    "project": "app"
+                }
+            ]
         },
         {
             "id": "123456789010",

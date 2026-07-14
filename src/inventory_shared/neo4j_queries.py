@@ -805,3 +805,90 @@ def build_resource_overview(
         regions=region_resources_list,
         neo4j_connected=True,
     )
+
+
+# =============================================================================
+# High-level 4+1 view queries (highlevel_4p1 renderer)
+#
+# Selection is by AWS tags via the Cartography :TAGGED -> :AWSTag mechanism.
+# Tags are SEPARATE nodes (never inline properties). These queries are
+# schema-robust (constitution principle V): they union label variants
+# (Database|RDSInstance, AWSLoadBalancerV2|LoadBalancerV2) and edge variants,
+# and recover EC2/ASG membership because EC2 instances carry no Environment tag.
+# Parameterized by $env (Environment tag value) and $project (Project tag value).
+# =============================================================================
+
+# Q-VPC: tagged VPC (both Environment AND Project) + its attached Internet Gateways.
+# Returns: vpc_id, cidr, region, igw_ids (list). Empty for envs with no tagged VPC.
+HIGHLEVEL_VPC_IGW_QUERY = """
+MATCH (v:AWSVpc)-[:TAGGED]->(:AWSTag {key:'Environment', value:$env})
+MATCH (v)-[:TAGGED]->(:AWSTag {key:'Project',     value:$project})
+OPTIONAL MATCH (ig:AWSInternetGateway)-[:ATTACHED_TO]->(v)
+WITH v, collect(DISTINCT ig.id) AS igw_ids
+RETURN v.vpcid AS vpc_id,
+       v.primary_cidr_block AS cidr,
+       v.region AS region,
+       igw_ids
+"""
+
+# Q-DB: RDS for the env (union Database|RDSInstance label). endpoint field varies.
+HIGHLEVEL_DATABASE_QUERY = """
+MATCH (d) WHERE (d:Database OR d:RDSInstance)
+MATCH (d)-[:TAGGED]->(:AWSTag {key:'Environment', value:$env})
+MATCH (d)-[:TAGGED]->(:AWSTag {key:'Project',     value:$project})
+RETURN d.db_instance_identifier AS identifier,
+       d.engine AS engine,
+       coalesce(d.endpoint_address, d.endpoint) AS endpoint
+"""
+
+# Q-LB: Load balancers (union label) + their EC2 targets via the indirect hop
+# (there is no TargetGroup node): EXPOSE -> EC2PrivateIp <- ENI <- EC2Instance.
+HIGHLEVEL_LOADBALANCER_QUERY = """
+MATCH (lb) WHERE (lb:AWSLoadBalancerV2 OR lb:LoadBalancerV2)
+MATCH (lb)-[:TAGGED]->(:AWSTag {key:'Environment', value:$env})
+MATCH (lb)-[:TAGGED]->(:AWSTag {key:'Project',     value:$project})
+OPTIONAL MATCH (lb)-[:EXPOSE]->(:EC2PrivateIp)
+         <-[:PRIVATE_IP_ADDRESS]-(:NetworkInterface)
+         <-[:NETWORK_INTERFACE]-(i:EC2Instance)
+WITH lb, collect(DISTINCT i.instanceid) AS target_ids
+RETURN lb.name AS name,
+       coalesce(lb.dnsname, lb.dns_name) AS dns_name,
+       coalesce(lb.type, 'network') AS lb_type,
+       target_ids
+"""
+
+# Q-ASG: ASGs in the env (ASG is UNTAGGED -> matched by name prefix) with their
+# non-terminated member EC2 instances. Project is on the instance, filtered in Python.
+HIGHLEVEL_ASG_QUERY = """
+MATCH (i:EC2Instance)-[:MEMBER_AUTO_SCALE_GROUP]->(a:AutoScalingGroup)
+WHERE a.name STARTS WITH $env AND i.state <> 'terminated'
+OPTIONAL MATCH (i)-[:TAGGED]->(nt:AWSTag {key:'Name'})
+OPTIONAL MATCH (i)-[:TAGGED]->(pt:AWSTag {key:'Project'})
+WITH a, i, nt, pt
+RETURN a.name AS asg,
+       i.instanceid AS instance_id,
+       i.instancetype AS instance_type,
+       i.state AS state,
+       i.availabilityzone AS az,
+       nt.value AS name,
+       pt.value AS project
+"""
+
+# Q-STANDALONE: EC2 instances in the env that are NOT in any ASG (Project-tagged,
+# non-terminated, env membership inferred from an Environment tag or a tag value
+# starting with the env, e.g. a Name like 'premapp-prod-eu-bastion').
+HIGHLEVEL_STANDALONE_QUERY = """
+MATCH (i:EC2Instance)-[:TAGGED]->(:AWSTag {key:'Project', value:$project})
+WHERE NOT (i)-[:MEMBER_AUTO_SCALE_GROUP]->(:AutoScalingGroup)
+  AND i.state <> 'terminated'
+  AND EXISTS {
+    MATCH (i)-[:TAGGED]->(t:AWSTag)
+    WHERE (t.key='Environment' AND t.value=$env) OR t.value STARTS WITH $env
+  }
+OPTIONAL MATCH (i)-[:TAGGED]->(nt:AWSTag {key:'Name'})
+RETURN i.instanceid AS instance_id,
+       i.instancetype AS instance_type,
+       i.state AS state,
+       i.availabilityzone AS az,
+       nt.value AS name
+"""

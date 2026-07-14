@@ -39,6 +39,9 @@ python src/generate_docs.py --account <account_name> --no-neo4j
 | `regions` | Regions with custom-created resources and counts | `regions.md` |
 | `networks` | VPCs with deployed resources and connectivity | `networks.md`, per-VPC diagrams |
 | `instances` | EC2 instances with detailed connectivity info | `instances.md`, per-instance diagrams |
+| `vpc_overview` | Per-VPC resource overview (subnets, RDS, LBs, IGW) | `vpc_overview_{vpc}.md`, diagrams |
+| `ecs_clusters` | ECS clusters with services, containers, load balancers | `ecs_{cluster}.md`, diagrams |
+| `highlevel_4p1` | One high-level 4+1 deployment doc per Environment (VPC, IGW, LB, ASG, EC2, RDS) | `{env}-{project}-architecture.{md,puml,mmd}` — see [High-level 4+1](#high-level-41-architecture-diagrams-highlevel_4p1) |
 
 ### CLI Arguments
 
@@ -46,12 +49,15 @@ python src/generate_docs.py --account <account_name> --no-neo4j
 |----------|----------|-------------|
 | `--account` | Yes | Account name in `account-data/` directory |
 | `--account-dir` | No | Base directory for account data (default: `account-data`) |
-| `--type` | No | Documentation type(s): `organizations`, `regions`, `networks`, `instances`, `all` (default: `all`) |
+| `--type` | No | Documentation type(s): `organizations`, `regions`, `networks`, `instances`, `vpc_overview`, `ecs_clusters`, `highlevel_4p1`, `all` (default: `all`). `highlevel_4p1` is opt-in (not part of `all`). |
 | `--region` | No | AWS region for instances (default: `us-east-1`) |
 | `--output-dir` | No | Output directory (default: `inventory_documentation`) |
 | `--neo4j-uri` | No | Neo4j connection URI (default: `bolt://localhost:7687`) |
 | `--no-neo4j` | No | Skip Neo4j, use CloudMapper only |
 | `--format` | No | Diagram format: `plantuml`, `mermaid`, `both` (default: `both`) |
+| `--environment` | No | `highlevel_4p1`: render a single `Environment` tag value (bypasses the `environments` config) |
+| `--project` | No | `highlevel_4p1`: `Project` tag value (required with `--environment` if config is unset) |
+| `--check-render` | No | `highlevel_4p1`: after generation, render each `.puml`/`.mmd` via `plantuml`/`mmdc` and report OK/FAIL |
 
 ### Output Structure
 
@@ -73,6 +79,78 @@ inventory_documentation/{account}/
         ├── diagram.puml   # Instance connectivity diagram
         └── diagram.mmd    # Instance connectivity diagram
 ```
+
+## High-level 4+1 Architecture Diagrams (`highlevel_4p1`)
+
+The `highlevel_4p1` renderer produces **one high-level 4+1 deployment/physical architecture document per Environment** — a clean, DevOps-oriented picture of an environment's top-level infrastructure and how it connects. Each document carries **dual diagrams**: PlantUML (primary) + Mermaid (mirror).
+
+**In scope** (only these are depicted): VPC, Internet Gateway, Load Balancer, Auto Scaling Group (with its member EC2 instances), standalone EC2 instances (not in any ASG), and RDS Database. Low-level objects (subnets, security groups, route tables, ECS, etc.) are deliberately omitted to keep the view uncluttered.
+
+> `highlevel_4p1` requires the Cartography Neo4j graph (it cannot run with `--no-neo4j`) — the `Environment`/`Project` tags and the relationships live there.
+
+### Configuring Environments & Projects
+
+Resources are selected by their AWS **`Environment`** and **`Project`** tags, read from the Cartography graph (tags are `AWSTag` nodes attached via `:TAGGED`). Declare which environments/projects to render **per account** in `config.json` — environments are nested under each account entry (not shared across accounts):
+
+```json
+{
+  "accounts": [
+    { "id": "283115397952", "name": "premai", "default": true, "profile": "",
+      "neo4j": { "uri": "bolt://localhost:7688", "database": "neo4j", "username": "neo4j", "password": "" },
+      "environments": [
+        { "name": "premapp-prod-eu", "region": "eu-west-1", "project": "premapp" },
+        { "name": "premapp-dev",     "region": "eu-west-1", "project": "premapp" }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `name` | The `Environment` tag value (also the `<environment>` part of the output filename) |
+| `project` | The `Project` tag value (also the `<project>` part of the filename). Selection requires **both** `Environment` and `Project` to match on a resource |
+| `region` | AWS region scoping the graph query |
+
+> **`account` is implicit** from the parent `accounts[]` entry — no per-entry `account` field is needed. The environment belongs to the account that contains it.
+
+Adding a new environment or project is a **config-only change** — no code edit. Two entries may share a `project` (or an environment `name`) as long as the `(name, project)` pair is unique.
+
+> **Tagging notes (Cartography specifics):** EC2 instances carry a `Project` tag but **no `Environment`** tag — they are recovered via their Auto Scaling Group name (e.g. `premapp-prod-eu-runtime-hosts`). `AutoScalingGroup` nodes are themselves untagged and matched by name prefix. RDS may be stored under the `Database` or `RDSInstance` label; Load Balancers under `AWSLoadBalancerV2` or `LoadBalancerV2` — the renderer unions both. Environments with partial tagging (e.g. `premapp-dev` has no tagged VPC/IGW) still render the objects that *are* present rather than failing.
+
+### Generating the documents
+
+```bash
+# All environments declared in config.json (one document set per Environment)
+python src/generate_docs.py --account premai --type highlevel_4p1
+
+# A single environment on demand (bypasses config)
+python src/generate_docs.py --account premai --type highlevel_4p1 \
+    --environment premapp-prod-eu --project premapp
+
+# Interactive: pick account + environment with fzf (Esc on environment = render all configured)
+make generate_highlevel
+```
+
+Each run prints a per-environment console run-summary (objects found / rendered / skipped / invalid).
+
+### Rendering & validating the diagrams
+
+Sources are written under `inventory_documentation/{account}/highlevel_4p1/` as `{environment}-{project}-architecture.{md,puml,mmd}`. Every diagram is syntax-validated **before** it is written (invalid artifacts are skipped and reported, never emitted). To render to SVG/PNG and/or authoritatively validate:
+
+```bash
+# Render all generated diagrams to SVG/PNG (PlantUML + Mermaid)
+make render-diagrams
+
+# Authoritatively validate every .puml/.mmd via plantuml/mmdc (exit code = validity)
+make validate-diagrams
+
+# Validate as part of generation (renders each emitted diagram, reports OK/FAIL)
+python src/generate_docs.py --account premai --type highlevel_4p1 \
+    --environment premapp-prod-eu --project premapp --check-render
+```
+
+Requires `plantuml` (Java) and `mmdc` (Node `@mermaid-js/mermaid-cli`) on `PATH`.
 
 ## Data Sources
 

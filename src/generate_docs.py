@@ -63,7 +63,7 @@ Examples:
 
     parser.add_argument(
         '--type',
-        choices=['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'ecs_clusters', 'all'],
+        choices=['organizations', 'regions', 'networks', 'instances', 'vpc_overview', 'ecs_clusters', 'highlevel_4p1', 'all'],
         action='append',
         help='Documentation type(s) to generate. Can be specified multiple times. (default: all)'
     )
@@ -115,6 +115,24 @@ Examples:
         choices=['plantuml', 'mermaid', 'both'],
         default='both',
         help='Diagram format to generate (default: both)'
+    )
+
+    parser.add_argument(
+        '--environment',
+        default=None,
+        help='highlevel_4p1: render a single Environment tag value (bypasses config environments)'
+    )
+
+    parser.add_argument(
+        '--project',
+        default=None,
+        help='highlevel_4p1: Project tag value (required with --environment if config unset)'
+    )
+
+    parser.add_argument(
+        '--check-render',
+        action='store_true',
+        help='highlevel_4p1: after generation, render each .puml/.mmd via plantuml/mmdc and report failures'
     )
 
     return parser.parse_args()
@@ -302,11 +320,95 @@ def main():
             except Exception as e:
                 logger.error(f"Failed to generate ecs_clusters: {e}")
 
+        elif doc_type == 'highlevel_4p1':
+            try:
+                render_highlevel_envs(args, account_dir, output_dir)
+                logger.info(f"✓ Generated highlevel_4p1 pages and diagrams")
+            except Exception as e:
+                logger.error(f"Failed to generate highlevel_4p1: {e}")
+
     logger.info(f"\nDocumentation generated: {output_dir}")
     logger.info("Next steps:")
     logger.info("  - Review generated markdown files")
     logger.info("  - Render PlantUML diagrams: plantuml -tsvg <diagram>.puml")
     logger.info("  - View Mermaid diagrams in supported markdown viewers")
+
+
+def render_highlevel_envs(args, account_dir, output_dir):
+    """Render highlevel_4p1 documents for one (--environment) or all (config) envs."""
+    from inventory_shared.template_context import render_highlevel_4p1_pages
+    from inventory_shared.config_loader import get_highlevel_environments
+
+    # FR / US3: high-level docs require the Cartography graph (tags live there).
+    if args.no_neo4j:
+        logger.error("highlevel_4p1 requires the Cartography Neo4j graph; cannot run with --no-neo4j.")
+        return
+
+    envs = _resolve_highlevel_envs(args, get_highlevel_environments)
+    if not envs:
+        logger.warning("No environments to render (configure 'environments' in config.json or pass --environment).")
+        return
+
+    run_summary = []
+    for env in envs:
+        project = env.get("project") or args.project or ""
+        if not project:
+            logger.warning(f"Skipping environment {env['name']}: no project (use --project or set 'project' in config).")
+            continue
+        render_highlevel_4p1_pages(
+            env=env["name"], project=project, account_name=args.account,
+            account_dir=account_dir, output_dir=output_dir,
+            diagram_format=args.format,
+            neo4j_uri=args.neo4j_uri, neo4j_database=args.neo4j_database,
+            neo4j_username=args.neo4j_username, neo4j_password=args.neo4j_password,
+            run_summary=run_summary,
+        )
+    _print_highlevel_run_summary(run_summary)
+    if args.check_render:
+        _highlevel_check_render(Path(output_dir) / "highlevel_4p1")
+
+
+def _resolve_highlevel_envs(args, get_highlevel_environments):
+    """Return the list of environment dicts to render (CLI-driven or config-driven)."""
+    if args.environment:
+        region = args.region if args.region != "all" else ""
+        return [{"name": args.environment, "project": args.project or "",
+                 "region": region, "account": args.account}]
+    envs = [{"name": e.name, "region": e.region, "account": e.account, "project": e.project}
+            for e in get_highlevel_environments(account_name=args.account)]
+    if args.region != "all":
+        envs = [e for e in envs if e.get("region") == args.region]
+    return envs
+
+
+def _print_highlevel_run_summary(run_summary):
+    """Print the per-environment console run-summary (FR-018/SC-009)."""
+    if not run_summary:
+        return
+    logger.info("--- highlevel_4p1 run summary ---")
+    for s in run_summary:
+        logger.info(
+            f"  {s['environment']}/{s['project']}: "
+            f"found={s.get('found')} rendered={s.get('rendered')} "
+            f"invalid={s.get('invalid')} notes={s.get('notes')}"
+        )
+
+
+def _highlevel_check_render(hl_dir):
+    """Render each .puml/.mmd via plantuml/mmdc and report failures (FR-011)."""
+    import subprocess
+    hl_dir = Path(hl_dir)
+    if not hl_dir.exists():
+        return
+    for puml in hl_dir.glob("*.puml"):
+        r = subprocess.run(["plantuml", "-tsvg", str(puml)], capture_output=True, text=True)
+        status = "OK" if r.returncode == 0 else f"FAILED ({r.stderr.strip()[:160]})"
+        logger.info(f"  plantuml {puml.name}: {status}")
+    for mmd in hl_dir.glob("*.mmd"):
+        out = f"/tmp/{mmd.stem}.svg"
+        r = subprocess.run(["mmdc", "-i", str(mmd), "-o", out], capture_output=True, text=True)
+        status = "OK" if r.returncode == 0 else f"FAILED ({r.stderr.strip()[:160]})"
+        logger.info(f"  mmdc {mmd.name}: {status}")
 
 
 if __name__ == '__main__':
